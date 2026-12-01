@@ -4,9 +4,9 @@
 
 | 対象 | 確認した内容 |
 | --- | --- |
-| Windows x64 / Vulkan | Release EXEがRadeon RX 6900 XTを選択して起動。Windows版のVulkan描画でタイトル、言語切替、契約確認、署名、戦闘、一時停止を確認。 |
-| Android / Vulkan | API 36・16 KiBページのx86_64エミュレーターに通常版をインストール。SwiftShader Vulkanで英日切替、タッチ署名、戦闘、一時停止、バックグラウンドからの復帰を確認。 |
-| Windows / OpenXR | Meta XR SimulatorのQuest 3構成で予測時刻の左右眼姿勢を取得。コンポジターがProjectionレイヤーを受理し、視点別に立体の戦場を表示。キーボード入力で署名・戦闘へ進行。 |
+| Windows x64 / Vulkan | Release EXEがRadeon RX 6900 XTを選択して起動。Windows Graphics Captureでタイトル、言語切替、契約確認、署名、戦闘、一時停止の実画面を確認。[戦闘画面](validation/windows-vulkan.png) |
+| Android / Vulkan | API 36・16 KiBページのx86_64エミュレーターに通常版をインストール。SwiftShader Vulkanで英日切替、タッチ署名、戦闘、一時停止、バックグラウンドからの復帰を確認。[日本語画面](validation/android-japanese.png) |
+| Windows / OpenXR | Meta XR SimulatorのQuest 3構成で予測時刻の左右眼姿勢を取得。コンポジターがProjectionレイヤーを受理し、視点別に立体の戦場を表示。キーボード入力で署名・戦闘へ進行。[左眼のテーブルトップ戦闘画面](validation/openxr-tabletop.png) |
 | Android XR | フルスペース用APKを生成。arm64-v8a・x86_64のネイティブライブラリ、Khronosローダー、OpenXR機能宣言、ランタイムの検出設定、APK署名と16 KiB整列を確認。 |
 
 ## 再現可能なチェック
@@ -16,6 +16,8 @@
 - 17種類の音楽キュー、ノヴァの効果音、ミュート状態のPCM出力を検査しました。Windowsでアプリのオーディオセッションに出力があることを確認しました。
 - 端末言語の初期選択、手動での言語変更と再起動後の保持、日本語の改行、署名前の確認画面、署名後の戦闘、サスペンドと復帰をテストしました。
 - 既存Web版は321件のNodeテストと58ファイルの構文チェックが成功しました。
+
+Windows OpenXR版をRX 6900 XTとMeta XR Simulatorの72 Hz設定で単独実行した際、25.29秒で1,809フレーム、平均71.49 fpsのステレオ投影を記録しました。左右眼の間隔は60 mmです。この値はWindowsシミュレーターでの短時間の測定です。
 
 自動操縦テストはゲーム内の通常入力を使います。XRの姿勢・入力に関する数値テストとシミュレーターは、実際の装着感の評価とは別に記録しています。
 
