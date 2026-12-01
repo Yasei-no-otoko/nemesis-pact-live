@@ -117,6 +117,21 @@ int demoChoice(const Simulation &w) {
     }
     return 0;
 }
+bool advanceDemoMenu(Simulation &w) {
+    if (w.phase == Phase::Route) {
+        constexpr std::string_view priority[] = {"second", "lens",   "capacitor", "satellite",
+                                                 "echo",   "needle", "nova",      "razor"};
+        for (const auto id : priority) {
+            const auto it =
+                std::find_if(w.shop.begin(), w.shop.end(), [id](const Card &item) { return item.id == id; });
+            if (it != w.shop.end())
+                w.purchase(static_cast<int>(it - w.shop.begin()));
+        }
+        if (w.p.hp <= w.p.maxHp * .55f)
+            w.repair();
+    }
+    return w.choose(demoChoice(w));
+}
 int Simulation::companions(std::array<Companion, 5> &output) const {
     int count = 0;
     for (int i = 1; i <= upgrades[Echo] && count < int(output.size()); ++i) {

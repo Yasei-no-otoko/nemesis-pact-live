@@ -1,0 +1,395 @@
+#include "../geometry/geometry.h"
+#include "internal.h"
+#include <limits>
+#include <memory>
+
+namespace {
+bool isSRGB(VkFormat format) { return format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB; }
+void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
+                VkAccessFlags srcAccess, VkAccessFlags dstAccess, VkPipelineStageFlags src,
+                VkPipelineStageFlags dst) {
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.oldLayout = oldLayout;
+    barrier.newLayout = newLayout;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstAccessMask = dstAccess;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(cmd, src, dst, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+} // namespace
+
+bool PactPresenter::chooseQueue(VkPhysicalDevice candidate) {
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> properties(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, properties.data());
+    for (uint32_t i = 0; i < count; ++i) {
+        VkBool32 present = VK_TRUE;
+        if (surface)
+            check(vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface, &present),
+                  "queue presentation support");
+        if (present && (properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+            family = i;
+            physical = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+void PactPresenter::init() {
+#ifdef _WIN32
+    check(volkInitialize(), "load vulkan-1.dll");
+#endif
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName = "NEMESIS PACT";
+    app.apiVersion = VK_API_VERSION_1_0;
+    VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ci.pApplicationInfo = &app;
+    if (config.xr) {
+        initXR();
+        app.apiVersion = xrVkVersion();
+        createInstance(ci);
+    } else {
+        require(config.window, "Flat Vulkan presentation requires a window");
+        const char *extensions[]{VK_KHR_SURFACE_EXTENSION_NAME,
+#ifdef _WIN32
+                                 VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+#else
+                                 VK_KHR_ANDROID_SURFACE_EXTENSION_NAME
+#endif
+        };
+        ci.enabledExtensionCount = 2;
+        ci.ppEnabledExtensionNames = extensions;
+        check(vkCreateInstance(&ci, nullptr, &instance), "vkCreateInstance");
+    }
+#ifdef _WIN32
+    volkLoadInstance(instance);
+#endif
+    if (config.xr) {
+        selectXRDevice();
+        require(chooseQueue(physical), "The XR device has no graphics queue");
+    } else {
+#ifdef _WIN32
+        VkWin32SurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+        info.hinstance = static_cast<HINSTANCE>(config.instance);
+        info.hwnd = static_cast<HWND>(config.window);
+        check(vkCreateWin32SurfaceKHR(instance, &info, nullptr, &surface), "vkCreateWin32SurfaceKHR");
+#else
+        VkAndroidSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+        info.window = static_cast<ANativeWindow *>(config.window);
+        check(vkCreateAndroidSurfaceKHR(instance, &info, nullptr, &surface), "vkCreateAndroidSurfaceKHR");
+#endif
+        uint32_t count{};
+        check(vkEnumeratePhysicalDevices(instance, &count, nullptr), "enumerate Vulkan devices");
+        std::vector<VkPhysicalDevice> devices(count);
+        check(vkEnumeratePhysicalDevices(instance, &count, devices.data()), "list Vulkan devices");
+        for (auto candidate : devices)
+            if (chooseQueue(candidate))
+                break;
+        require(physical != VK_NULL_HANDLE, "No present-capable Vulkan graphics queue");
+    }
+    const float priority = 1;
+    VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qi.queueFamilyIndex = family;
+    qi.queueCount = 1;
+    qi.pQueuePriorities = &priority;
+    VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    di.queueCreateInfoCount = 1;
+    di.pQueueCreateInfos = &qi;
+    const char *swapExt = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    if (config.xr)
+        bindDevice(di);
+    else {
+        di.enabledExtensionCount = 1;
+        di.ppEnabledExtensionNames = &swapExt;
+        check(vkCreateDevice(physical, &di, nullptr, &device), "vkCreateDevice");
+    }
+    vkGetDeviceQueue(device, family, 0, &queue);
+    VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pi.queueFamilyIndex = family;
+    pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    check(vkCreateCommandPool(device, &pi, nullptr, &pool), "create command pool");
+    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ai.commandPool = pool;
+    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    ai.commandBufferCount = 1;
+    check(vkAllocateCommandBuffers(device, &ai, &commands), "allocate command buffer");
+    VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    check(vkCreateFence(device, &fi, nullptr, &finished), "create GPU fence");
+    if (config.xr)
+        initSession();
+    else
+        check(vkCreateFence(device, &fi, nullptr, &acquired), "create acquire fence");
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physical, &props);
+    log(std::string(config.xr ? "OpenXR Vulkan: " : "Vulkan: ") + props.deviceName);
+}
+
+uint32_t PactPresenter::memoryType(uint32_t bits, VkMemoryPropertyFlags flags) const {
+    VkPhysicalDeviceMemoryProperties props{};
+    vkGetPhysicalDeviceMemoryProperties(physical, &props);
+    for (uint32_t i = 0; i < props.memoryTypeCount; ++i)
+        if ((bits & (1u << i)) && (props.memoryTypes[i].propertyFlags & flags) == flags)
+            return i;
+    throw std::runtime_error("No compatible Vulkan memory type");
+}
+
+void PactPresenter::freeSource() {
+    if (geometry)
+        pact_geometry_release_target(geometry);
+    if (source)
+        vkDestroyImage(device, source, nullptr);
+    if (sourceMemory)
+        vkFreeMemory(device, sourceMemory, nullptr);
+    source = VK_NULL_HANDLE;
+    sourceMemory = VK_NULL_HANDLE;
+    sourceSize = {};
+}
+
+void PactPresenter::initSource(uint32_t width, uint32_t height) {
+    if (width == sourceSize.width && height == sourceSize.height)
+        return;
+    require(width && height, "Empty drawing surface");
+    freeSource();
+    const VkFormat format = isSRGB(outputFormat) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ii.imageType = VK_IMAGE_TYPE_2D;
+    ii.format = format;
+    ii.extent = {width, height, 1};
+    ii.mipLevels = ii.arrayLayers = 1;
+    ii.samples = VK_SAMPLE_COUNT_1_BIT;
+    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    check(vkCreateImage(device, &ii, nullptr, &source), "create game texture");
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device, source, &requirements);
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    check(vkAllocateMemory(device, &allocation, nullptr, &sourceMemory), "allocate game texture");
+    check(vkBindImageMemory(device, source, sourceMemory, 0), "bind game texture");
+
+    sourceSize = {width, height};
+}
+
+void PactPresenter::setupFlatChain(uint32_t w, uint32_t h) {
+    VkSurfaceCapabilitiesKHR caps{};
+    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps), "read surface capabilities");
+    if (chain) {
+        check(vkDeviceWaitIdle(device), "wait before resizing");
+        vkDestroySwapchainKHR(device, chain, nullptr);
+        chain = VK_NULL_HANDLE;
+    }
+    extent = caps.currentExtent;
+    if (extent.width == UINT32_MAX) {
+        extent = {std::clamp(w, caps.minImageExtent.width, caps.maxImageExtent.width),
+                  std::clamp(h, caps.minImageExtent.height, caps.maxImageExtent.height)};
+    }
+    if (!extent.width || !extent.height)
+        return;
+    require(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT, "Surface cannot receive Vulkan blits");
+    uint32_t count{};
+    check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr), "count surface formats");
+    std::vector<VkSurfaceFormatKHR> formats(count);
+    check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, formats.data()),
+          "read surface formats");
+    VkSurfaceFormatKHR selected{};
+    for (const auto &f : formats) {
+        VkFormat format = f.format == VK_FORMAT_UNDEFINED ? VK_FORMAT_R8G8B8A8_UNORM : f.format;
+        if (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_B8G8R8A8_UNORM && !isSRGB(format))
+            continue;
+        VkFormatProperties props{};
+        vkGetPhysicalDeviceFormatProperties(physical, format, &props);
+        if (f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR &&
+            (props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+            selected = {format, f.colorSpace};
+            break;
+        }
+    }
+    require(selected.format != VK_FORMAT_UNDEFINED, "No supported 8-bit sRGB window format");
+    if (outputFormat != selected.format && source)
+        freeSource();
+    outputFormat = selected.format;
+    VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    ci.surface = surface;
+    ci.minImageCount = caps.minImageCount + 1;
+    if (caps.maxImageCount)
+        ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
+    ci.imageFormat = outputFormat;
+    ci.imageColorSpace = selected.colorSpace;
+    ci.imageExtent = extent;
+    ci.imageArrayLayers = 1;
+    ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+                          ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+                          : caps.currentTransform;
+    for (auto mode : {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+                      VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR}) {
+        if (caps.supportedCompositeAlpha & mode) {
+            ci.compositeAlpha = mode;
+            break;
+        }
+    }
+    ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    ci.clipped = VK_TRUE;
+    check(vkCreateSwapchainKHR(device, &ci, nullptr, &chain), "create window swapchain");
+    check(vkGetSwapchainImagesKHR(device, chain, &count, nullptr), "count window images");
+    images.resize(count);
+    check(vkGetSwapchainImagesKHR(device, chain, &count, images.data()), "list window images");
+}
+
+void PactPresenter::draw(VkImage target, const FrameData &frame) {
+    initSource(frame.width, frame.height);
+    check(vkResetCommandBuffer(commands, 0), "reset command buffer");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(vkBeginCommandBuffer(commands, &begin), "begin command buffer");
+    const auto transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const auto color = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    transition(commands, source, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
+               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, color);
+    if (!geometry)
+        geometry = pact_geometry_create(physical, device);
+    require(geometry, "Could not create Vulkan geometry renderer");
+    auto format = isSRGB(outputFormat) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    require(pact_geometry_draw(geometry, commands, source, format, frame.width, frame.height, frame.vertices,
+                               frame.count),
+            "Could not draw game geometry");
+    transition(commands, source, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, color, transfer);
+    transition(commands, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+               VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, transfer);
+    const double scale =
+        std::min(double(extent.width) / sourceSize.width, double(extent.height) / sourceSize.height);
+    const int w = std::max(1, int(sourceSize.width * scale + .5));
+    const int h = std::max(1, int(sourceSize.height * scale + .5));
+    const int x = (int(extent.width) - w) / 2, y = (int(extent.height) - h) / 2;
+    if (w != int(extent.width) || h != int(extent.height)) {
+        VkClearColorValue black{};
+        black.float32[3] = 1;
+        VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+        transition(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, transfer, transfer);
+    }
+    VkImageBlit blit{};
+    blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.srcOffsets[1] = {int(sourceSize.width), int(sourceSize.height), 1};
+    blit.dstOffsets[0] = {x, y, 0};
+    blit.dstOffsets[1] = {x + w, y + h, 1};
+    vkCmdBlitImage(commands, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+    transition(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+               VK_ACCESS_TRANSFER_WRITE_BIT, 0, transfer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    check(vkEndCommandBuffer(commands), "end command buffer");
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &commands;
+    check(vkQueueSubmit(queue, 1, &submit, finished), "submit game frame");
+    check(vkWaitForFences(device, 1, &finished, VK_TRUE, UINT64_MAX), "wait for game frame");
+    check(vkResetFences(device, 1, &finished), "reset game fence");
+}
+
+bool PactPresenter::flatFrame(const FrameData &frame) {
+    if (!chain)
+        setupFlatChain(frame.width, frame.height);
+    if (!chain)
+        return true;
+    uint32_t index{};
+    VkResult result = vkAcquireNextImageKHR(device, chain, 50'000'000, VK_NULL_HANDLE, acquired, &index);
+    if (result == VK_TIMEOUT || result == VK_NOT_READY)
+        return true;
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+        setupFlatChain(frame.width, frame.height);
+        return true;
+    }
+    if (result != VK_SUBOPTIMAL_KHR)
+        check(result, "acquire window image");
+    check(vkWaitForFences(device, 1, &acquired, VK_TRUE, UINT64_MAX), "wait for window image");
+    check(vkResetFences(device, 1, &acquired), "reset acquire fence");
+    draw(images.at(index), frame);
+    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    present.swapchainCount = 1;
+    present.pSwapchains = &chain;
+    present.pImageIndices = &index;
+    VkResult posted = vkQueuePresentKHR(queue, &present);
+    if (posted == VK_ERROR_OUT_OF_DATE_KHR || posted == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR)
+        setupFlatChain(frame.width, frame.height);
+    else
+        check(posted, "present game frame");
+    return true;
+}
+
+PactPresenter::~PactPresenter() {
+    if (device)
+        vkDeviceWaitIdle(device);
+    if (running)
+        stopSession();
+    if (geometry) {
+        pact_geometry_destroy(geometry);
+        geometry = nullptr;
+    }
+    for (auto &eye : eyes)
+        if (eye.chain)
+            xrDestroySwapchain(eye.chain);
+    for (auto space : rays)
+        if (space)
+            xrDestroySpace(space);
+
+    if (view)
+        xrDestroySpace(view);
+    if (local)
+        xrDestroySpace(local);
+    if (session)
+        xrDestroySession(session);
+    if (actionSet)
+        xrDestroyActionSet(actionSet);
+    if (device) {
+        freeSource();
+        if (chain)
+            vkDestroySwapchainKHR(device, chain, nullptr);
+        if (acquired)
+            vkDestroyFence(device, acquired, nullptr);
+        if (finished)
+            vkDestroyFence(device, finished, nullptr);
+        if (pool)
+            vkDestroyCommandPool(device, pool, nullptr);
+        vkDestroyDevice(device, nullptr);
+    }
+    if (surface)
+        vkDestroySurfaceKHR(instance, surface, nullptr);
+    if (instance)
+        vkDestroyInstance(instance, nullptr);
+    if (xr)
+        xrDestroyInstance(xr);
+}
+
+extern "C" PactPresenter *pact_create(const PactConfig *config) {
+    if (!config)
+        return nullptr;
+    try {
+        auto p = std::make_unique<PactPresenter>(*config);
+        p->init();
+        return p.release();
+    } catch (const std::exception &e) {
+        if (config->log)
+            config->log(config->user, e.what());
+        return nullptr;
+    }
+}
+extern "C" bool pact_frame_vertices(PactPresenter *p, const PactVertex *vertices, uint32_t count,
+                                    uint32_t width, uint32_t height) {
+    if (!p || (!vertices && count) || !width || !height)
+        return false;
+    try {
+        const FrameData frame{vertices, count, width, height};
+        return p->config.xr ? p->xrFrame(frame) : p->flatFrame(frame);
+    } catch (const std::exception &e) {
+        p->log(e.what());
+        return false;
+    }
+}
+extern "C" void pact_destroy(PactPresenter *p) { delete p; }

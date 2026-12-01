@@ -1,0 +1,35 @@
+#pragma once
+#include "../pact_vertex.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct PactPresenter PactPresenter;
+
+typedef struct PactConfig {
+    bool xr;
+    void *window;   /* HWND or ANativeWindow; only used for flat mode. */
+    void *instance; /* HINSTANCE or JavaVM. */
+    void *activity; /* Android Activity reference valid until pact_destroy. */
+    /* aim and click use tabletop coordinates [0,1], origin top left.
+       click, parry, dash, nova, pact, parley and pause are press edges.
+       fire is a right-trigger held state (x=0/1).
+       move is a signed stick vector, positive down/right, zero on loss of focus.
+       Off-table aim is sent as (-1,-1); it never generates a click. */
+    void (*input)(void *user, const char *action, float x, float y);
+    void *user;
+    void (*log)(void *user, const char *message);
+} PactConfig;
+
+PactPresenter *pact_create(const PactConfig *config);
+/* Run on one owner thread. False signals exit or error. */
+bool pact_frame_vertices(PactPresenter *presenter, const PactVertex *vertices, uint32_t count, uint32_t width,
+                         uint32_t height);
+void pact_destroy(PactPresenter *presenter);
+
+#ifdef __cplusplus
+}
+#endif

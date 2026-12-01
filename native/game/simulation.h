@@ -1,4 +1,5 @@
 #pragma once
+#include "sound_event.h"
 
 #include <array>
 #include <cstdint>
@@ -81,6 +82,7 @@ class Simulation {
     Phase phase = Phase::Pact;
     std::string seed, pactName;
     Pilot p;
+    unsigned soundEvents = 0;
     int stage = 0, wave = 0, score = 0, kills = 0, bossKills = 0, breaches = 0, parries = 0, grazes = 0;
     int credits = 0, revision = 0, amendments = 1, shielded = 0, encounters = 0, damageTaken = 0;
     float time = 0, waveTime = 0, reflectedDamage = 0, gunDamage = 0;
@@ -174,4 +176,5 @@ class Simulation {
 };
 Input demoInput(const Simulation &);
 int demoChoice(const Simulation &);
+bool advanceDemoMenu(Simulation &);
 } // namespace pact

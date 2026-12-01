@@ -2,6 +2,8 @@
 
 # NEMESIS PACT v1.3.0 — Living Covenant
 
+The [native C++ / Vulkan edition](native/README.md) runs on Windows and Android. OpenXR on Windows and Android XR presents the arena as a stereoscopic 3D tabletop.
+
 Negotiate the rules. Fight your deal.
 
 **Deadline improvement, September 15:** First Contact now brings recorded combat into the parley: remaining hull, boss health, actual sanctuary interceptions and reflected damage. Edit a tactical proposal, compare each current clause with the proposed replacement, then Sign. A same-rule proposal explicitly warns that signing still spends the amendment. LOCAL RULES can generate the first counteroffer directly without opening connection settings. [Current improvement and verification](docs/DEADLINE-REVIEW-VALIDATION.md).

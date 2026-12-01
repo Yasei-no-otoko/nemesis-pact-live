@@ -10,6 +10,8 @@
 
 # NEMESIS PACT v1.0.0 — 起動・確認ガイド
 
+[C++ / Vulkan ネイティブ版の起動・ビルド手順](native/README.md)。Windows・Android版と、立体の盤面を俯瞰するWindows OpenXR・Android XR版を収録しています。
+
 [本番HTTPSで遊ぶ](https://nemesis-pact-live.vercel.app)。正本v0.5.0 ZIPから開発し、既存の6セクターキャンペーンを保持しています。
 
 v0.9.9では、コンセプト画像を基にTHE NOTARY・画面・戦場を磨き、モバイルの交渉／契約確認タブとPCのクリック操作を追加しました。公開済み59秒／60fpsの本人操作映像は改良前ビルドの検証資料です。

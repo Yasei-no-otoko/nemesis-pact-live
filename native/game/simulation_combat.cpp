@@ -6,12 +6,8 @@
 namespace pact {
 namespace {
 constexpr float pi = 3.141592654f, tau = 2 * pi;
-float aim(float x, float y, float tx, float ty) {
-    return std::atan2(ty - y, tx - x);
-}
-float distance(float x, float y, float tx, float ty) {
-    return std::hypot(tx - x, ty - y);
-}
+float aim(float x, float y, float tx, float ty) { return std::atan2(ty - y, tx - x); }
+float distance(float x, float y, float tx, float ty) { return std::hypot(tx - x, ty - y); }
 bool intersects(float x, float y, float tx, float ty, float cx, float cy, float r) {
     const float dx = tx - x, dy = ty - y, len = dx * dx + dy * dy;
     const float t = len ? std::clamp(((cx - x) * dx + (cy - y) * dy) / len, 0.f, 1.f) : 0;
@@ -124,6 +120,8 @@ void Simulation::energy(float n) {
         std::clamp(p.energy + n * (1 + upgrades[Magnet] * .35f) * (has("capacitor") ? 1.2f : 1), 0.f, 100.f);
 }
 void Simulation::heal(float n) {
+    if (p.hp < p.maxHp && n > 0)
+        soundEvents |= unsigned(Effect::Heal);
     p.hp = std::min(p.maxHp, p.hp + n);
 }
 float Simulation::novaCost() const {
@@ -144,6 +142,7 @@ void Simulation::hit(Enemy &e, float damage, bool reflected, bool shot) {
     e.hit = .07f;
     if (e.hp > 0)
         return;
+    soundEvents |= unsigned(Effect::Kill);
     ++kills;
     combo = std::min(50, combo + 1);
     comboTime = 4;
@@ -180,14 +179,17 @@ bool Simulation::hurt() {
         return true;
     }
     p.hp = std::max(0.f, p.hp - mods.damage);
+    soundEvents |= unsigned(Effect::Hurt);
     damageTaken += int(mods.damage);
     p.inv = 1.35f;
     combo = 0;
     for (auto &b : bullets)
         if (b.hostile && distance(b.x, b.y, p.x, p.y) < 95)
             b.life = 0;
-    if (p.hp <= 0)
+    if (p.hp <= 0) {
+        soundEvents |= unsigned(Effect::Death);
         phase = Phase::Dead;
+    }
     return true;
 }
 void Simulation::breach() {
@@ -195,6 +197,7 @@ void Simulation::breach() {
         return;
     const float previousScale = mods.hp;
     broken = true;
+    soundEvents |= unsigned(Effect::Breach);
     ++breaches;
     mods = {};
     mods.enemyRate = 1.25f;
@@ -217,6 +220,7 @@ void Simulation::breach() {
 void Simulation::nova() {
     if (phase != Phase::Combat || p.energy < novaCost())
         return;
+    soundEvents |= unsigned(Effect::Nova);
     p.energy -= novaCost();
     p.inv = std::max(p.inv, .85f);
     int count = 0;
@@ -521,6 +525,7 @@ void Simulation::updateBullets(float dt) {
                 bool perfect = p.parryAge < .105f;
                 b.damage = (perfect ? 58 : 38) * mods.reflect;
                 b.pierce = 1;
+                soundEvents |= unsigned(Effect::Reflect);
                 ++parries;
                 energy(perfect ? 8 : 4);
                 score += perfect ? 100 : 40;
@@ -588,6 +593,7 @@ void Simulation::step(float dt, const Input &input) {
                                  : airframe == Airframe::Wraith ? .75f
                                                                 : 1)
                               : 1;
+        soundEvents |= unsigned(Effect::Dash);
         p.dash = .17f;
         p.dashCd = .95f * mods.dash * shipScale;
         p.inv = std::max(p.inv, .22f);
@@ -596,6 +602,7 @@ void Simulation::step(float dt, const Input &input) {
             e.dashHit = false;
     }
     if (input.parry && p.parryCd <= 0) {
+        soundEvents |= unsigned(Effect::Parry);
         p.parry = .23f + upgrades[Parry] * .08f;
         p.parryAge = 0;
         p.parryCd = 1.35f * std::pow(.78f, float(upgrades[Parry]));
@@ -617,6 +624,7 @@ void Simulation::step(float dt, const Input &input) {
     p.y = std::clamp(p.y + p.vy * dt, 112.f, 695.f);
     bool fired = input.shoot && p.fire <= 0 && !ceasefire;
     if (fired) {
+        soundEvents |= unsigned(Effect::Shoot);
         p.fire = .11f * std::pow(.82f, float(upgrades[Rapid]));
         shoot(p.x, p.y, p.angle);
     }
@@ -674,6 +682,7 @@ void Simulation::step(float dt, const Input &input) {
     for (auto &l : lasers) {
         l.time -= dt;
         if (l.time <= 0 && !l.active) {
+            soundEvents |= unsigned(Effect::Laser);
             l.active = true;
             l.time = .36f;
         }

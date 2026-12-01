@@ -133,14 +133,7 @@ void campaignPlaysThrough(Mode mode, int sectorsExpected, int encountersExpected
             w.step(tick, demoInput(w));
             continue;
         }
-        if (w.phase == Phase::Route) {
-            if (w.p.hp < w.p.maxHp * .7f)
-                w.repair();
-            for (int j = 0; j < int(w.shop.size());)
-                if (!w.purchase(j))
-                    ++j;
-        }
-        check(w.choose(demoChoice(w)), "demo commits legal choice");
+        check(advanceDemoMenu(w), "demo commits legal choice");
         ++decisions;
     }
     check(w.phase == Phase::Won && w.bossKills == sectorsExpected && w.encounters == encountersExpected &&

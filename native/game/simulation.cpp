@@ -143,9 +143,7 @@ Simulation::Simulation(Mode runMode, std::string runSeed, Difficulty level, Airf
         refreshShop();
     }
 }
-float Simulation::random() {
-    return static_cast<float>(sample(randomState));
-}
+float Simulation::random() { return static_cast<float>(sample(randomState)); }
 bool Simulation::has(const char *id) const {
     return std::find(relics.begin(), relics.end(), id) != relics.end();
 }
@@ -287,6 +285,7 @@ bool Simulation::choose(int index) {
             mods.dash = .55f;
             mods.speed = 1.3f;
         }
+        soundEvents |= unsigned(Effect::Signed);
         startWave();
         return true;
     }
@@ -297,6 +296,7 @@ bool Simulation::choose(int index) {
     if (it == equipment.end())
         return false;
     ++upgrades[it - equipment.begin()];
+    soundEvents |= unsigned(Effect::Signed);
     if (selected.id == "hull") {
         p.maxHp += 2;
         heal(3);
@@ -333,6 +333,7 @@ bool Simulation::signCovenant(const Covenant &spec) {
         mods.damage = 2;
     if (spec.price == Price::Haste)
         mods.bossRate = 1.25f;
+    soundEvents |= unsigned(Effect::Signed);
     if (revision++ == 0) {
         startWave();
         enemies.front().special = 9;
@@ -457,6 +458,7 @@ void Simulation::completeEncounter() {
         bullets.clear();
         lasers.clear();
         phase = Phase::Won;
+        soundEvents |= unsigned(Effect::Victory);
         score += broken ? 1000 : 3500;
         return;
     }
@@ -476,6 +478,7 @@ void Simulation::completeEncounter() {
     history.clear();
     if (stage == (mode == Mode::Classic ? 3 : 6)) {
         phase = Phase::Won;
+        soundEvents |= unsigned(Effect::Victory);
         score += std::max(0, int(std::round(mode == Mode::Classic ? 6000 - time * 4 : 9000 - time * 3))) +
                  int(p.hp) * 250;
     } else if (mode == Mode::Classic) {

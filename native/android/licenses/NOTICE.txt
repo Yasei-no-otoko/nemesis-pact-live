@@ -1,0 +1,42 @@
+NEMESIS PACT native Android components
+
+Khronos OpenXR Loader for Android 1.1.63
+Copyright (c) 2017-2026 The Khronos Group Inc.
+Copyright (c) 2017-2019 Valve Corporation
+Copyright (c) 2017-2019 LunarG, Inc.
+Copyright (c) 2019, 2020-2021 Collabora, Ltd.
+
+The loader and OpenXR headers are offered under Apache-2.0 OR MIT. The bundled
+OpenXR-Apache-2.0.txt is the AAR's META-INF/LICENSE. OpenXR-MIT.txt is the
+accompanying source release's LICENSES/MIT.txt.
+
+The loader incorporates the following libraries.
+* JsonCpp 1.9.6, Baptiste Lepilleur and The JsonCpp Authors. See
+  jsoncpp-LICENSE.txt for the public-domain dedication and MIT alternative.
+* jnipp, Copyright (c) 2016-2020 Mitchell Dowd and 2020 Collabora, Ltd.
+  See jnipp-LICENSE.txt.
+* Android JNI wrappers, Copyright 2020-2021, Collabora, Ltd. See
+  android-jni-wrappers-BSL-1.0.txt for the Boost Software License 1.0.
+
+The unmodified license texts came from the Khronos Group's release at
+https://repo.maven.apache.org/maven2/org/khronos/openxr/openxr_loader_for_android/1.1.63/
+The binary AAR's SHA-256 is
+622419d2f6741c3443a3beb4779af0764318edd01830de967f24c741ebcded73.
+The sources JAR's SHA-256 is
+6f964ad09c4afa3f42f451cada86e61503392b018660b22dd34b61dfbf71a555.
+
+Android NDK native app glue
+Copyright (C) 2010 The Android Open Source Project. The native activity uses
+android_native_app_glue from NDK 30.0.16248370 under Apache License 2.0.
+Its license text is included in OpenXR-Apache-2.0.txt.
+
+Android NDK C++ and compiler runtime
+The native binaries use the LLVM C++ standard library and runtime support.
+See libcxx-LICENSE.txt, libcxxabi-LICENSE.txt, libunwind-LICENSE.txt and
+compiler-rt-LICENSE.txt for the licenses and additional component notices.
+The NDK toolchain identifies LLVM base revision
+https://github.com/llvm/llvm-project/tree/2d287f51eff2a5fbf84458a33f7fb2493cf67965
+
+Fonts
+The adjacent *-OFL.txt files contain the original notices and licenses for the
+typefaces used to build the native game's glyph meshes.

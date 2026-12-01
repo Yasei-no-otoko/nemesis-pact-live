@@ -1,0 +1,7 @@
+add_library(pact_audio STATIC audio.cpp mixer.cpp)
+target_include_directories(pact_audio PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "../game")
+if(ANDROID)
+    target_link_libraries(pact_audio PUBLIC aaudio)
+elseif(WIN32)
+    target_link_libraries(pact_audio PUBLIC winmm)
+endif()
