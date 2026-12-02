@@ -1,0 +1,27 @@
+NEMESIS PACT | XREAL AURA | 2026-12-02 JST
+Android API 34 | arm64-v8a | package net.nemesispact.nativegame.xr
+
+1.3.0-xr.2 (pinch-drag playtest)
+12-02 09:22:42.922  OpenXR environment: alpha blend
+12-02 09:22:43.054  Submitted stereoscopic tabletop projection (two tracked views)
+12-02 09:22:43.551  OpenXR left interaction profile /interaction_profiles/ext/hand_interaction_ext
+12-02 09:22:43.551  OpenXR right interaction profile /interaction_profiles/ext/hand_interaction_ext
+12-02 09:22:48.282  OpenXR hand pinch selected UI
+12-02 09:23:00.059  OpenXR right hand pinch fired
+12-02 09:23:00.448  OpenXR left hand pinch moved pilot
+
+1.3.0-xr.3 (open hand position)
+Local and installed base.apk SHA-256: 9887a6053d2e7d08f2136e490c2f4622cf6f46d2f73cfb0463235b521077f5c6
+12-02 09:34:41.647  OpenXR system: Aura
+12-02 09:34:41.647  OpenXR environment: alpha blend
+12-02 09:34:41.680  OpenXR tabletop raster samples: 4x
+12-02 09:34:41.681  OpenXR Vulkan: Adreno (TM) 831
+12-02 09:34:41.751  Submitted stereoscopic tabletop projection (two tracked views)
+12-02 09:34:42.304  OpenXR left interaction profile /interaction_profiles/ext/hand_interaction_ext
+12-02 09:34:42.304  OpenXR right interaction profile /interaction_profiles/ext/hand_interaction_ext
+12-02 09:34:42.304  OpenXR mouse interaction profile /interaction_profiles/android/mouse_interaction_android
+12-02 09:34:45.008  OpenXR menu: 180 submitted stereo frames in 2.510 s (71.7 fps)
+12-02 09:34:46.313  OpenXR hand pinch selected UI
+12-02 09:34:48.717  OpenXR left grip position steering anchored
+12-02 09:34:49.231  OpenXR left grip position moved pilot target
+12-02 09:34:51.342  OpenXR combat: 180 submitted stereo frames in 2.500 s (72.0 fps)
