@@ -50,5 +50,18 @@ int main() {
     verify(std::abs(rotated.position.y - table.position.y) < .00001f &&
                rotated.position.x < table.position.x,
            "Initial yaw follows the viewer");
+    // A physical grip position is the only steering input. Changing the aiming
+    // orientation and vertical hand height must preserve the two tabletop axes.
+    auto grip = head;
+    auto gripDelta = rotate(rotated.orientation, {.17f, .22f, -.135f});
+    grip.position = {rotated.position.x + gripDelta.x, rotated.position.y + gripDelta.y,
+                     rotated.position.z + gripDelta.z};
+    auto firstGrip = localPosition(grip.position, rotated);
+    grip.orientation = {0, 1, 0, 0};
+    grip.position.y += .35f;
+    auto turnedGrip = localPosition(grip.position, rotated);
+    verify(std::abs(firstGrip.x - .17f) < .0001f && std::abs(firstGrip.z + .135f) < .0001f &&
+               std::abs(firstGrip.x - turnedGrip.x) < .0001f && std::abs(firstGrip.z - turnedGrip.z) < .0001f,
+           "Grip movement follows rotated table axes and ignores pointing direction and vertical movement");
     std::cout << "Tabletop stereo, elevation, anchor and input checks passed.\n";
 }

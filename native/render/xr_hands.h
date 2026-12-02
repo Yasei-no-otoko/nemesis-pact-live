@@ -60,7 +60,7 @@ class Controls {
 
   public:
     Output update(const Pointers &pointers, bool combat, bool stickActive, float stickX, float stickY,
-                  Point gaze = {}) {
+                  Point gaze = {}, bool gripTracked = false) {
         if (wasCombat != combat) {
             slots = {};
             hovered = -1;
@@ -76,11 +76,12 @@ class Controls {
             moving[source] = moved(p.point, slot.previous);
             if (!p.tracked || !slot.previous.hit() || moving[source] || !p.point.hit())
                 slot.previous = p.point;
-            if (!active || !p.down || !p.point.hit())
+            const bool leftGripMovement = combat && source == Left && p.optical && gripTracked;
+            if (!active || !p.down || !p.point.hit() || leftGripMovement)
                 slot.gesture = Gesture::None;
             const bool useGaze = gaze.hit() && (source == Right || (!combat && source == Left));
             const Point target = useGaze ? gaze : p.point;
-            if (!pressed || !target.hit())
+            if (!pressed || !target.hit() || leftGripMovement)
                 continue;
             const bool leftHandMovement = combat && source == Left && p.optical;
             if (!combat || (!leftHandMovement && (useGaze || p.overButton))) {

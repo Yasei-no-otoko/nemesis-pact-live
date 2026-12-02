@@ -1,4 +1,5 @@
 #include "../render/xr_hands.h"
+#include "../render/xr_steering.h"
 #include <stdexcept>
 
 using namespace hands;
@@ -179,10 +180,80 @@ void combatHudGaze() {
     o = tick(tile);
     expect(o.clickedBy < 0 && o.firedBy < 0, "reacquiring held pinched hand does not confirm gazed-at HUD");
 }
+void gripPosition() {
+    GripSteering steering;
+    Pointer left; // no aim ray, hit, or active pinch component
+    auto tick = [&](int ms, float x, float z, bool tracked = true) {
+        return steering.sample(tracked, x, z, int64_t(ms) * 1'000'000, left);
+    };
+    expect(!tick(0, .1f, .2f).active && !tick(45, .13f, .2f).active,
+           "moving grip cannot set an unstable origin");
+    expect(!tick(75, .13f, .2f).active, "wait for a stable grip");
+    auto target = tick(96, .13f, .2f);
+    expect(target.active && !target.lost && target.x == 0 && target.y == 0,
+           "stable open grip acquires target even without an aim ray");
+    target = tick(108, .135f, .204f);
+    expect(target.x == 0 && target.y == 0, "rest jitter inside 8 mm deadzone");
+    target = tick(120, .142f, .2f);
+    expect(near(target.x, .006f / .34f) && target.y == 0, "half gain at 12 mm");
+    target = tick(132, .30f, .065f);
+    expect(near(target.x, .5f) && near(target.y, -.5f), "17 cm right and 13.5 cm forward map to half arena");
+    left.tracked = true;
+    left.point = {.9f, .1f};
+    target = tick(144, .30f, .065f);
+    left.tracked = false;
+    left.point = {};
+    auto held = tick(4144, .3004f, .0647f);
+    expect(held.active && held.x == target.x && held.y == target.y,
+           "held target independent of elapsed time, micro-jitter and aim tracking");
+    expect(tick(4160, 0, 0, false).lost && !tick(4170, 0, 0, false).lost,
+           "tracking loss drops target once");
+    left.selectActive = true;
+    pinch(left);
+    expect(!tick(4180, -.3f, .4f).active, "reacquisition settles at new position");
+    target = tick(4240, -.3f, .4f);
+    expect(target.active && !target.lost && target.x == 0 && target.y == 0, "new anchor has zero offset");
+    target = tick(4250, -.13f, .535f);
+    expect(!target.lost && near(target.x, .5f) && near(target.y, .5f), "held pinch cannot recenter on reacquisition");
+    release(left);
+    tick(4260, -.13f, .535f);
+    pinch(left);
+    target = tick(4270, -.13f, .535f);
+    expect(target.active && target.lost && !target.x && !target.y, "fresh pinch recenters off-table");
+    target = tick(4280, -.30f, .40f);
+    expect(!target.lost && near(target.x, -.5f) && near(target.y, -.5f), "recentered tracking works while held");
+    expect(steering.reset() && !steering.reset(), "context reset releases a single owned anchor");
+}
+
+void gripAndOtherSources() {
+    Controls c;
+    Pointers p{tracked(.2f, .5f), tracked(.7f, .4f), tracked(.1f, .3f, false)};
+    c.update(p, true, false, 0, 0, {}, true);
+    pinch(p[Left]);
+    pinch(p[Right]);
+    auto o = c.update(p, true, false, 0, 0, {}, true);
+    expect(o.movedBy < 0 && o.firedBy == Right, "left recenter cannot create a drag or interfere with fire");
+    p[Left].point.x += .1f;
+    o = c.update(p, true, true, .7f, -.3f, {}, true);
+    expect(near(o.moveX, .7f) && near(o.moveY, -.3f), "deliberate stick movement wins over optical grip");
+    pinch(p[Mouse]);
+    o = c.update(p, true, false, 0, 0, {}, true);
+    expect(o.movedBy == Mouse && o.firedBy == Right, "Puck drag still available while grip is tracked");
+    o = c.update(p, true, false, 0, 0, {}, false);
+    expect(o.movedBy != Left, "fallback cannot adopt a pinch already held during grip loss");
+    release(p[Mouse]);
+    release(p[Left]);
+    c.update(p, true, false, 0, 0);
+    pinch(p[Left]);
+    o = c.update(p, true, false, 0, 0);
+    expect(o.movedBy == Left, "fresh optical pinch drag available without tracked grip or in classic mode");
+}
 } // namespace
 int main() {
     independentHands();
     menusAndGaze();
     singlePointer();
     combatHudGaze();
+    gripPosition();
+    gripAndOtherSources();
 }

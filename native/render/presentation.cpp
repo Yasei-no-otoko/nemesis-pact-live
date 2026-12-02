@@ -335,6 +335,8 @@ PactPresenter::~PactPresenter() {
     for (auto &eye : eyes)
         if (eye.chain)
             xrDestroySwapchain(eye.chain);
+    if (leftGripSpace)
+        xrDestroySpace(leftGripSpace);
     for (auto space : rays)
         if (space)
             xrDestroySpace(space);

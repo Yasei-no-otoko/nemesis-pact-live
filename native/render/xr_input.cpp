@@ -104,8 +104,14 @@ void PactPresenter::initActions() {
         b.suggestedBindings = bindings;
         check(xrSuggestInteractionProfileBindings(xr, &b), "suggest Android XR pointer bindings");
     }
-    if (handProfile)
-        suggest("ext/hand_interaction_ext", "pinch_ext/value", {});
+    if (handProfile) {
+        leftGrip = create("left_grip_position", XR_ACTION_TYPE_POSE_INPUT, false);
+        suggest("ext/hand_interaction_ext", "pinch_ext/value", {{leftGrip, "left", "grip/pose"}});
+        XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        space.action = leftGrip;
+        space.poseInActionSpace = identityPose();
+        check(xrCreateActionSpace(session, &space, &leftGripSpace), "create left hand grip space");
+    }
     for (size_t i = 0; i < pointerPaths.size(); ++i) {
         XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
         space.action = ray;
@@ -119,6 +125,8 @@ void PactPresenter::initActions() {
 
 void PactPresenter::resetInput() {
     handControls = {};
+    if (gripSteering.reset())
+        input("xr-steer-lost");
     buttonEdges = {};
     input("move");
     input("fire");
@@ -203,12 +211,36 @@ void PactPresenter::syncInput(XrTime time) {
     float u{}, v{};
     if (config.isButton && gaze.target(session, local, time, table, u, v) && config.isButton(config.user, u, v))
         eye = {u, v};
-    const auto out = handControls.update(pointers, combat, velocity.isActive, dx, dy, eye);
+    bool gripTracked = false;
+    XrVector3f grip{};
+    if (combat && leftGripSpace && opticalHand[hands::Left] &&
+        (!config.relativeHand || config.relativeHand(config.user))) {
+        get.action = leftGrip;
+        get.subactionPath = XR_NULL_PATH;
+        XrActionStatePose pose{XR_TYPE_ACTION_STATE_POSE};
+        check(xrGetActionStatePose(session, &get, &pose), "read left grip position state");
+        if (pose.isActive) {
+            XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+            check(xrLocateSpace(leftGripSpace, local, time, &location), "locate left grip position");
+            constexpr auto required = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+            gripTracked = (location.locationFlags & required) == required;
+            if (gripTracked)
+                grip = tabletop::localPosition(location.pose.position, table);
+        }
+    }
+    const auto out = handControls.update(pointers, combat, velocity.isActive, dx, dy, eye, gripTracked);
+    const bool otherMovement = dx != 0 || dy != 0 || out.movedBy == hands::Right || out.movedBy == hands::Mouse;
+    const auto steering = gripSteering.sample(gripTracked && !otherMovement, grip.x, grip.z, time,
+                                              pointers[hands::Left]);
     input("xr-left", pointers[hands::Left].point.x, pointers[hands::Left].point.y);
     input("xr-right", pointers[hands::Right].point.x, pointers[hands::Right].point.y);
     input("aim", out.aim.x, out.aim.y);
     input("xr-ui-aim", out.uiAim.x, out.uiAim.y);
+    if (steering.lost)
+        input("xr-steer-lost");
     input("move", out.moveX, out.moveY);
+    if (steering.active)
+        input("xr-steer-offset", steering.x, steering.y);
     input("fire", out.firedBy >= 0 ? 1.f : 0.f);
     bool selectedButton =
         out.clickedBy >= 0 && config.isButton && config.isButton(config.user, out.click.x, out.click.y);
@@ -220,6 +252,9 @@ void PactPresenter::syncInput(XrTime time) {
             log(message);
         }
     };
+    first(reportedGripReady, steering.active, "OpenXR left grip position steering anchored");
+    first(reportedGripMove, steering.active && (std::abs(steering.x) > .02f || std::abs(steering.y) > .02f),
+          "OpenXR left grip position moved pilot target");
     first(reportedHandMove,
           out.movedBy == hands::Left && opticalHand[0] &&
               (std::abs(out.moveX) > .05f || std::abs(out.moveY) > .05f),

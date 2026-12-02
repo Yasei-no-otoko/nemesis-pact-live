@@ -55,6 +55,7 @@ enum class Action {
     Sound,
     Room,
     Eye,
+    Steering,
     Exit
 };
 struct Button {
@@ -89,6 +90,8 @@ struct PactGame {
     bool mutedAudio = false;
     bool xr = false, roomSupported = false, opaqueSupported = true, eyeSupported = false;
     bool room = true, eye = false, requestEye = false;
+    bool relativeHand = true;
+    float originX{}, originY{};
     float leftX = -1, leftY = -1, pressTime = -1, pressX = -1, pressY = -1;
     float uiX = -1, uiY = -1, rightX = -1, rightY = -1;
 
@@ -104,7 +107,7 @@ struct PactGame {
         if (!out)
             return;
         out << int(draw.japanese) << ' ' << ship << ' ' << level << ' ' << int(automatic) << ' ' << best
-            << ' ' << int(mutedAudio) << ' ' << int(room) << '\n';
+            << ' ' << int(mutedAudio) << ' ' << int(room) << ' ' << int(relativeHand) << '\n';
         out.close();
         std::error_code error;
         if (out)
@@ -132,6 +135,9 @@ struct PactGame {
                     int savedRoom;
                     if (in >> savedRoom)
                         room = savedRoom != 0;
+                    int savedSteering;
+                    if (in >> savedSteering)
+                        relativeHand = savedSteering != 0;
                 }
             }
         }
@@ -140,6 +146,7 @@ struct PactGame {
 
     void enter(Screen s) {
         screen = s;
+        input.followHand = false;
         uiX = uiY = -1;
         focus = selected = 0;
         feedback.clear();
@@ -164,6 +171,7 @@ struct PactGame {
         enter(Screen::Run);
     }
     void phaseChange() {
+        input.followHand = false;
         focus = selected = 0;
         feedback.clear();
         dirty = true;
@@ -248,6 +256,11 @@ struct PactGame {
                 room = !room;
                 save();
             }
+            break;
+        case Action::Steering:
+            relativeHand = !relativeHand;
+            input.followHand = false;
+            save();
             break;
         case Action::Eye:
             if (eyeSupported) {
@@ -452,6 +465,8 @@ struct PactGame {
                Action::Sign, 0, true);
         if (contact) {
             button(385, 592, 238, 66, "Edit clauses", Action::Edit);
+            if (xr && relativeHand)
+                draw.text(57,728,25,"Move your open left hand to fly. Pinch with the right to act.",muted);
             if (phase == Phase::Parley)
                 button(643, 592, 240, 66, "Keep current terms", Action::Parley);
         } else if (run->mode == Mode::Expedition || run->mode == Mode::Gauntlet) {
@@ -530,7 +545,8 @@ struct PactGame {
                           accent);
             draw.text(x + 85, y + 58, 35, i == 0 ? "Left hand" : "Right hand", accent);
             draw.wrap(x + 24, y + 111, 520, 26,
-                      i == 0 ? "Pinch the playfield and drag to steer. Release to stop."
+                      i == 0 ? (relativeHand ? "Rest your open hand, then move it left, right, forward or back. Hold still to stop."
+                                             : "Pinch the playfield and drag to steer. Release to stop.")
                              : "Point and pinch to fire or press a combat key. Either hand can select menus.",
                       ivory);
         }
@@ -545,10 +561,11 @@ struct PactGame {
         else
             draw.text(443, 550, 25, "Eye input unavailable", muted);
         button(827, 503, 383, 75, mutedAudio ? "Sound / Off" : "Sound / On", Action::Sound);
+        button(56,590,450,66,relativeHand ? "Steering / Hand position" : "Steering / Pinch and drag",Action::Steering);
         if (!feedback.empty())
-            draw.text(59, 627, 24, feedback, amber);
+            draw.wrap(530, 616, 685, 23, feedback, amber);
         else if (eyeSupported)
-            draw.text(59, 627, 24, "Look at a button and pinch to choose it.", muted);
+            draw.wrap(530, 616, 685, 23, "Look at a button and pinch to choose it.", muted);
         button(56, 670, 285, 76, "Back", Action::Back, 0, true);
         if (helpReturn == Screen::Title)
             button(915, 670, 295, 76, "Exit game", Action::Exit);
@@ -739,7 +756,14 @@ struct PactGame {
         } else
             cards();
         if (xr) {
-            if (leftX >= 0 && leftY >= 0 && (inCombat() || std::hypot(leftX - hoverX, leftY - hoverY) > 23))
+            if (inCombat() && input.followHand) {
+                const float x = std::clamp(input.targetX,pilotMinX,pilotMaxX);
+                const float y = std::clamp(input.targetY,pilotMinY,pilotMaxY);
+                if (std::hypot(x-run->p.x,y-run->p.y)>16) {
+                    draw.line(run->p.x,run->p.y,x,y,2,rgb(87,160,183),2);
+                    draw.ring(x,y,10,2.5f,rgb(133,216,251),3,4);
+                }
+            } else if (leftX >= 0 && leftY >= 0 && (inCombat() || std::hypot(leftX - hoverX, leftY - hoverY) > 23))
                 console::leftPointer(draw, leftX, leftY, input.mx, input.my);
             const bool targetHud = inCombat() && uiX >= 0 && uiY >= 0;
             const float x = targetHud ? uiX : hoverX, y = targetHud ? uiY : hoverY;
@@ -757,6 +781,20 @@ struct PactGame {
         dirty = false;
     }
     void event(std::string_view name, float x, float y) {
+        if (name == "xr-steer-lost") {
+            if (input.followHand && inCombat() && run->p.dash<=0) run->p.vx=run->p.vy=0;
+            input.followHand=false;
+            return;
+        }
+        if (name == "xr-steer-offset") {
+            if (xr && relativeHand && inCombat() && !demo && std::isfinite(x) && std::isfinite(y)) {
+                if (!input.followHand) { originX=run->p.x; originY=run->p.y; }
+                input.followHand=true;
+                input.targetX=originX+x*arenaWidth;
+                input.targetY=originY+y*arenaHeight;
+            }
+            return;
+        }
         if (name == "suspend") {
             fire = false;
             input = Input{};
@@ -869,7 +907,14 @@ struct PactGame {
                     input.autoAim =
                         (automatic || run->mode == Mode::FirstContact) && !(xr && fire && hoverX >= 0);
                     input.shoot = input.autoAim || fire;
+                    const float oldX=run->p.x, oldY=run->p.y;
                     run->step(step, demo ? demoInput(*run) : input);
+                    if (input.followHand && run->p.dash>0) {
+                        // A dash moves the flight origin with the pilot. A stationary hand
+                        // therefore holds the new position instead of undoing the dodge.
+                        originX += run->p.x-oldX; originY += run->p.y-oldY;
+                        input.targetX += run->p.x-oldX; input.targetY += run->p.y-oldY;
+                    }
                     accumulator -= step;
                     input.parry = input.dash = input.nova = input.breach = false;
                 }
@@ -921,6 +966,7 @@ bool pact_game_wants_room(const PactGame *g) {
     return g && g->roomSupported && (g->room || !g->opaqueSupported);
 }
 bool pact_game_wants_ui_gaze(const PactGame *g) { return g && g->eye && g->eyeSupported; }
+bool pact_game_uses_relative_hand(const PactGame *g) { return g && g->xr && g->relativeHand; }
 bool pact_game_take_gaze_request(PactGame *g) {
     if (!g || !g->requestEye)
         return false;

@@ -32,6 +32,7 @@ void input(void* user, const char* action, float x, float y) {
 }
 bool inCombat(void* user) { return pact_game_in_combat(static_cast<App*>(user)->game); }
 bool isButton(void* user, float u, float v) { return pact_game_is_button(static_cast<App*>(user)->game,u,v); }
+bool relativeHand(void* user) { return pact_game_uses_relative_hand(static_cast<App*>(user)->game); }
 void updateXrControls(App& app) {
     auto activity = app.os->activity->clazz;
     if (pact_game_take_gaze_request(app.game) && !app.waitingForEyePermission) {
@@ -212,7 +213,7 @@ void android_main(android_app* os) {
         }
         if (!active) continue;
         if (!app.presenter) {
-            PactConfig config{app.xr, os->window, activity->vm, activity->clazz, input, &app, logMessage, inCombat, isButton};
+            PactConfig config{app.xr, os->window, activity->vm, activity->clazz, input, &app, logMessage, inCombat, isButton, relativeHand};
             app.presenter = pact_create(&config);
             app.last = Clock::now();
             if (!app.presenter) { reportFailure(app, showError); continue; }

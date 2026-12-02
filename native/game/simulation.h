@@ -10,6 +10,7 @@
 namespace pact {
 
 inline constexpr float arenaWidth = 1280, arenaHeight = 800;
+inline constexpr float pilotMinX = 36, pilotMaxX = 1244, pilotMinY = 112, pilotMaxY = 695;
 enum class Mode { FirstContact, Expedition, Gauntlet, Classic, Training };
 enum class Phase { Route, Pact, Combat, Upgrade, Parley, Won, Dead };
 enum class Type { Chaser, Turret, Spinner, Lancer, Warden, Harrier, Prism, Carrier, Boss };
@@ -65,6 +66,8 @@ struct Zone {
 struct Input {
     float mx = 0, my = 0, aimX = 640, aimY = 0;
     bool autoAim = true, shoot = true, dash = false, parry = false, nova = false, breach = false;
+    bool followHand = false;
+    float targetX{}, targetY{};
 };
 struct Covenant {
     enum class Shield { None, Left, Center, Right };

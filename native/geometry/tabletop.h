@@ -17,6 +17,10 @@ inline XrVector3f rotate(XrQuaternionf q, XrVector3f p) {
             p.z + q.w * t.z + q.x * t.y - q.y * t.x};
 }
 inline XrQuaternionf inverse(XrQuaternionf q) { return {-q.x, -q.y, -q.z, q.w}; }
+inline XrVector3f localPosition(XrVector3f position, XrPosef table) {
+    return rotate(inverse(table.orientation), {position.x - table.position.x, position.y - table.position.y,
+                                               position.z - table.position.z});
+}
 inline XrPosef anchor(XrPosef head) {
     const auto right = rotate(head.orientation, {1, 0, 0});
     const float yaw = std::atan2(-right.z, right.x);
@@ -66,8 +70,7 @@ inline Matrix clipFromGame(XrPosef eye, XrFovf fov, XrPosef table) {
 }
 inline bool intersect(XrPosef ray, XrPosef table, float &u, float &v) {
     const auto q = inverse(table.orientation);
-    const auto p = rotate(q, {ray.position.x - table.position.x, ray.position.y - table.position.y,
-                              ray.position.z - table.position.z});
+    const auto p = localPosition(ray.position, table);
     const auto d = rotate(q, rotate(ray.orientation, {0, 0, -1}));
     if (d.y >= -0.0001f || p.y <= 0)
         return false;

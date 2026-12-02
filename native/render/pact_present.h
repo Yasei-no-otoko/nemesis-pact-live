@@ -24,6 +24,11 @@ typedef struct PactConfig {
     void (*log)(void *user, const char *message);
     bool (*inCombat)(void *user);
     bool (*isButton)(void *user, float u, float v);
+    /* Control the optical left grip's position steering. The default is enabled.
+       xr-steer-offset is an absolute offset from the ship's current anchor, in
+       arena widths (right) and heights (toward the pilot). xr-steer-lost drops
+       that anchor. The next offset starts from the current ship position. */
+    bool (*relativeHand)(void *user);
 } PactConfig;
 
 PactPresenter *pact_create(const PactConfig *config);

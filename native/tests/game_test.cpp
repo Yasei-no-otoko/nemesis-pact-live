@@ -72,6 +72,9 @@ int main() {
     pact_game_configure_xr(xr.get(),true,true,true);
     check(pact_game_wants_room(xr.get()) && !pact_game_wants_ui_gaze(xr.get()), "Default MR and optional gaze");
     tap(xr.get(),120,675);
+    check(pact_game_uses_relative_hand(xr.get()),"Upgraded profiles use position steering by default");
+    tap(xr.get(),210,620);
+    check(!pact_game_uses_relative_hand(xr.get()),"Explicit pinch-drag preference");
     tap(xr.get(),120,535);
     check(!pact_game_wants_room(xr.get()),"Room switch");
     tap(xr.get(),510,535);
@@ -99,6 +102,7 @@ int main() {
     auto fixed = create();
     pact_game_configure(fixed.get(),path.c_str(),"en");
     pact_game_configure_xr(fixed.get(),true,true,false);
+    check(!pact_game_uses_relative_hand(fixed.get()),"Movement preference persists");
     check(!pact_game_wants_room(fixed.get()),"Room preference persists on restart");
     pact_game_configure_xr(fixed.get(),true,false,false);
     check(pact_game_wants_room(fixed.get()),"Optical-only runtime retains a valid blend");

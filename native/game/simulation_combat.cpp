@@ -582,6 +582,23 @@ void Simulation::step(float dt, const Input &input) {
         mx /= len;
         my /= len;
     }
+    const bool followHand = input.followHand && std::isfinite(input.targetX) && std::isfinite(input.targetY);
+    float handVx = 0, handVy = 0;
+    if (followHand) {
+        // Follow a position in short, collision-tested steps. A stationary hand has
+        // a stationary destination, independent of input/render refresh rate.
+        const float dx = std::clamp(input.targetX, pilotMinX, pilotMaxX) - p.x;
+        const float dy = std::clamp(input.targetY, pilotMinY, pilotMaxY) - p.y;
+        const float distance = std::hypot(dx, dy);
+        if (distance > .25f) {
+            const float gain = std::min((1.f - std::exp(-dt / .055f)) / dt, 720.f / distance);
+            handVx = dx * gain;
+            handVy = dy * gain;
+        }
+        mx = dx;
+        my = dy;
+        len = distance > 8.f ? 1.f : 0.f;
+    }
     if (std::isfinite(input.aimX) && std::isfinite(input.aimY))
         p.angle = aim(p.x, p.y, input.aimX, input.aimY);
     if (input.autoAim)
@@ -615,13 +632,16 @@ void Simulation::step(float dt, const Input &input) {
     if (p.dash > 0) {
         p.vx = std::cos(p.dashAngle) * 1060;
         p.vy = std::sin(p.dashAngle) * 1060;
+    } else if (followHand) {
+        p.vx = handVx;
+        p.vy = handVy;
     } else {
         float ease = 1 - std::exp(-24 * dt);
         p.vx += (mx * 310 - p.vx) * ease;
         p.vy += (my * 310 - p.vy) * ease;
     }
-    p.x = std::clamp(p.x + p.vx * dt, 36.f, 1244.f);
-    p.y = std::clamp(p.y + p.vy * dt, 112.f, 695.f);
+    p.x = std::clamp(p.x + p.vx * dt, pilotMinX, pilotMaxX);
+    p.y = std::clamp(p.y + p.vy * dt, pilotMinY, pilotMaxY);
     bool fired = input.shoot && p.fire <= 0 && !ceasefire;
     if (fired) {
         soundEvents |= unsigned(Effect::Shoot);

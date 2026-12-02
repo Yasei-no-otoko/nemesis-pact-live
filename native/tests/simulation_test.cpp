@@ -21,6 +21,24 @@ void advance(Simulation &w, int frames, const Input &in = {}) {
     for (int i = 0; i < frames; ++i)
         w.step(tick, in);
 }
+void followsHandPosition() {
+    Simulation w(Mode::FirstContact,"HAND");
+    check(w.choose(0),"start position steering");
+    Input in;
+    in.followHand=true;
+    in.targetX=w.p.x+140;
+    in.targetY=w.p.y-80;
+    const float startX=w.p.x;
+    advance(w,1,in);
+    check(w.p.x>startX && w.p.x-startX<=720*tick,"hand steering respects swept movement");
+    advance(w,150,in);
+    check(std::hypot(in.targetX-w.p.x,in.targetY-w.p.y)<.3f && w.p.vx==0 && w.p.vy==0,
+          "stationary hand reaches a fixed destination");
+    in.targetX=-200;
+    in.targetY=-100;
+    advance(w,190,in);
+    check(std::hypot(w.p.x-pilotMinX,w.p.y-pilotMinY)<.3f,"playfield limits also bound the hand target");
+}
 
 // Fixtures from src/expansion.js and src/covenant.js at 120 Hz, desktop arena.
 // Both implementations start the same seed, choose the same cards and receive
@@ -146,6 +164,7 @@ void campaignPlaysThrough(Mode mode, int sectorsExpected, int encountersExpected
 int main() {
     try {
         sourceFixtures();
+        followsHandPosition();
         amendmentAndCombat();
         campaignPlaysThrough(Mode::FirstContact, 1, 1);
         campaignPlaysThrough(Mode::Classic, 3, 9);

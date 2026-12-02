@@ -1,6 +1,7 @@
 #pragma once
 #include "pact_present.h"
 #include "xr_hands.h"
+#include "xr_steering.h"
 
 #ifdef _WIN32
 #include <volk.h>
@@ -83,10 +84,12 @@ struct PactPresenter {
     bool anchored{};
     XrTime referenceChange{};
     hands::Controls handControls;
+    hands::GripSteering gripSteering;
     std::array<hands::PressLatch, 6> buttonEdges{};
     bool pointerProfilesDirty = true;
     std::array<bool, 2> opticalHand{};
     bool reportedHandSelect{}, reportedHandMove{}, reportedHandFire{}, reportedGazeSelect{};
+    bool reportedGripReady{}, reportedGripMove{};
 
     XrEnvironmentBlendMode blend{};
     XrPresentationModes xrModes;
@@ -99,7 +102,8 @@ struct PactPresenter {
     void measureCadence(bool projected);
 
     XrActionSet actionSet{};
-    XrAction ray{}, select{}, stick{};
+    XrAction ray{}, select{}, stick{}, leftGrip{};
+    XrSpace leftGripSpace{};
     std::vector<XrPath> pointerPaths;
     std::array<XrSpace, 3> rays{};
     static constexpr std::array<const char *, 6> buttons{"parry", "dash", "nova", "pact", "parley", "pause"};

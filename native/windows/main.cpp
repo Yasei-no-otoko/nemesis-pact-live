@@ -48,6 +48,7 @@ void input(void* context, const char* action, float x, float y) {
 }
 bool inCombat(void* user) { return pact_game_in_combat(static_cast<App*>(user)->game); }
 bool isButton(void* user, float u, float v) { return pact_game_is_button(static_cast<App*>(user)->game,u,v); }
+bool relativeHand(void* user) { return pact_game_uses_relative_hand(static_cast<App*>(user)->game); }
 
 void key(App& app, unsigned code, bool down) {
     if (code >= app.keys.size() || app.keys[code] == down) return;
@@ -150,7 +151,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                                area.bottom - area.top, nullptr, nullptr, instance, &app);
     if (!window) return 1;
     ShowWindow(window, app.xr ? SW_SHOWMINNOACTIVE : show);
-    PactConfig config{app.xr, window, instance, nullptr, input, &app, logMessage, inCombat, isButton};
+    PactConfig config{app.xr, window, instance, nullptr, input, &app, logMessage, inCombat, isButton, relativeHand};
     auto* presenter = pact_create(&config);
     bool success = presenter != nullptr;
     if (success && app.xr) pact_game_configure_xr(game.get(),pact_supports_passthrough(presenter),

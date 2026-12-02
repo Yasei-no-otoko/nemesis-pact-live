@@ -258,3 +258,7 @@
     {"Energy", "エネルギー"},
     {"Ready", "使用可能"},
     {"Wave", "ウェーブ"},
+    {"Rest your open hand, then move it left, right, forward or back. Hold still to stop.", "開いた左手を楽な位置に置き、左右・前後に動かして操縦。手を止めると機体も止まります。"},
+    {"Move your open left hand to fly. Pinch with the right to act.", "開いた左手で移動。右手でつまんで射撃やパリィ。"},
+    {"Steering / Hand position", "移動 / 手の位置"},
+    {"Steering / Pinch and drag", "移動 / ピンチドラッグ"},

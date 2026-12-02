@@ -13,6 +13,7 @@ bool pact_game_in_combat(const PactGame *game);
 bool pact_game_is_button(PactGame *game, float u, float v);
 bool pact_game_wants_room(const PactGame *game);
 bool pact_game_wants_ui_gaze(const PactGame *game);
+bool pact_game_uses_relative_hand(const PactGame *game);
 bool pact_game_take_gaze_request(PactGame *game);
 void pact_game_gaze_permission(PactGame *game, bool granted);
 void pact_game_destroy(PactGame *game);

@@ -37,8 +37,8 @@ android {
         xr {
             dimension 'display'
             applicationIdSuffix '.xr'
-            versionCode 2
-            versionName '1.3.0-xr.2'
+            versionCode 3
+            versionName '1.3.0-xr.3'
             buildConfigField 'boolean', 'IS_XR', 'true'
             manifestPlaceholders = [appLabel: 'NEMESIS PACT XR']
         }
