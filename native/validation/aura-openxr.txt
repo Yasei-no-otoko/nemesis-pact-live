@@ -18,3 +18,5 @@ feature:android.software.xr.api.openxr=65538
 12-02 09:00:42.977   353   380 I NemesisPact: Submitted stereoscopic tabletop projection (two tracked views)
 12-02 09:00:43.332   353   380 I net.nemesispact.nativegame.xr: OpenXR Session state changed from XR_SESSION_STATE_VISIBLE to XR_SESSION_STATE_FOCUSED
 Foreground activity: PactActivity, full-space-unmanaged
+Local pilot-v1.txt high score (manual run): 8296
+Profile write time (device): 2026-12-02 09:01:47.089999285 +0900
