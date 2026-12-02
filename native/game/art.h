@@ -18,13 +18,12 @@ struct Draw {
     void tri(PactVertex a, PactVertex b, PactVertex c);
     void rect(float x, float y, float w, float h, Color color, float z = PACT_UI_Z);
     void line(float x0, float y0, float x1, float y1, float thickness, Color c, float z = PACT_UI_Z);
-    void ring(float x, float y, float radius, float thickness, Color c, float z = PACT_UI_Z,
-              int sides = 64);
+    void ring(float x, float y, float radius, float thickness, Color c, float z = PACT_UI_Z, int sides = 64);
     void disc(float x, float y, float radius, Color c, float z = PACT_UI_Z, int sides = 18);
     void text(float x, float baseline, float size, std::string_view s, Color color, bool serif = false,
               float tracking = 0);
     float measure(float size, std::string_view s, bool serif = false, float tracking = 0) const;
     float wrap(float x, float baseline, float width, float size, std::string_view s, Color color);
 };
-void arena(Draw &d, const pact::Simulation *sim, pact::Airframe ship, float clock);
+void arena(Draw &d, const pact::Simulation *sim, pact::Airframe ship, float clock, bool xr = false);
 } // namespace art

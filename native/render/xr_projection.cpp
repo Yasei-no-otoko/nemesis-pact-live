@@ -2,6 +2,7 @@
 #include "../geometry/tabletop.h"
 #include "internal.h"
 #include <chrono>
+#include <cstdio>
 #include <thread>
 
 namespace {
@@ -15,7 +16,31 @@ bool poseValid(XrSpaceLocationFlags flags) {
     constexpr auto needed = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
     return (flags & needed) == needed;
 }
+const char *blendName(XrEnvironmentBlendMode mode) {
+    switch (mode) {
+    case XR_ENVIRONMENT_BLEND_MODE_OPAQUE: return "opaque";
+    case XR_ENVIRONMENT_BLEND_MODE_ADDITIVE: return "additive";
+    case XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND: return "alpha blend";
+    default: return "runtime default";
+    }
+}
 } // namespace
+
+bool pact_supports_passthrough(const PactPresenter *p) { return p && p->xrModes.passthrough; }
+bool pact_supports_opaque(const PactPresenter *p) { return p && p->xrModes.opaque; }
+bool pact_supports_gaze(const PactPresenter *p) { return p && p->gaze.supported; }
+
+void pact_set_xr_preferences(PactPresenter *p, bool passthrough, bool useGazeForUi) {
+    if (!p || !p->config.xr)
+        return;
+    p->gaze.enabled = useGazeForUi && p->gaze.supported;
+    p->passthrough = p->xrModes.usePassthrough(passthrough);
+    const auto chosen = p->xrModes.select(passthrough);
+    if (p->blend != chosen) {
+        p->blend = chosen;
+        p->log(std::string("OpenXR environment: ") + blendName(chosen));
+    }
+}
 
 void PactPresenter::initXR() {
 #ifdef __ANDROID__
@@ -49,6 +74,9 @@ void PactPresenter::initXR() {
         enabled.push_back(mouseExtension);
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
 #ifdef __ANDROID__
+    const bool gazeExtension = extension(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
+    if (gazeExtension)
+        enabled.push_back(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
     enabled.push_back(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME);
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = config.instance;
@@ -65,7 +93,15 @@ void PactPresenter::initXR() {
     get.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     check(xrGetSystem(xr, &get, &system), "get OpenXR headset system");
     XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+#ifdef __ANDROID__
+    XrSystemEyeGazeInteractionPropertiesEXT gazeProps{XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT};
+    if (gazeExtension)
+        props.next = &gazeProps;
+#endif
     check(xrGetSystemProperties(xr, system, &props), "get headset model");
+#ifdef __ANDROID__
+    gaze.supported = gazeExtension && gazeProps.supportsEyeGazeInteraction;
+#endif
     log(std::string("OpenXR system: ") + props.systemName);
     check(xrEnumerateEnvironmentBlendModes(xr, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &count,
                                            nullptr),
@@ -75,9 +111,13 @@ void PactPresenter::initXR() {
     check(xrEnumerateEnvironmentBlendModes(xr, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, count, &count,
                                            modes.data()),
           "read stereo blend modes");
-    blend = std::find(modes.begin(), modes.end(), XR_ENVIRONMENT_BLEND_MODE_OPAQUE) != modes.end()
-                ? XR_ENVIRONMENT_BLEND_MODE_OPAQUE
-                : modes.front();
+#ifdef __ANDROID__
+    constexpr bool allowPassthrough = true;
+#else
+    constexpr bool allowPassthrough = false;
+#endif
+    xrModes.configure(modes, allowPassthrough);
+    pact_set_xr_preferences(this, allowPassthrough, false);
 }
 
 uint32_t PactPresenter::xrVkVersion() {
@@ -135,6 +175,15 @@ void PactPresenter::initSession() {
     space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     check(xrCreateReferenceSpace(session, &space, &view), "create head reference space");
     setupEyes();
+    std::vector<PactColorTarget> destinations;
+    for (const auto &eye : eyes)
+        for (const auto &image : eye.images)
+            destinations.push_back({image.image, eye.size.width, eye.size.height});
+    geometry = pact_geometry_create(physical, device);
+    const auto samples = pact_geometry_prepare_targets(geometry, outputFormat, destinations.data(),
+                                                       uint32_t(destinations.size()), true);
+    require(samples != 0, "Could not prepare stereo Vulkan attachments");
+    log("OpenXR tabletop raster samples: " + std::to_string(samples) + "x");
     initActions();
 }
 
@@ -198,9 +247,6 @@ bool PactPresenter::renderEyes(const FrameData &frame, XrTime time,
         table = tabletop::anchor(head.pose);
         anchored = true;
     }
-    if (!geometry)
-        geometry = pact_geometry_create(physical, device);
-    require(geometry, "Could not create Vulkan stereo renderer");
     check(vkResetCommandBuffer(commands, 0), "reset stereo command buffer");
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -226,7 +272,7 @@ bool PactPresenter::renderEyes(const FrameData &frame, XrTime time,
                              &barrier);
         auto matrix = tabletop::clipFromGame(views[i].pose, views[i].fov, table);
         require(pact_geometry_draw(geometry, commands, image, outputFormat, eye.size.width, eye.size.height,
-                                   frame.vertices, frame.count, matrix.data()),
+                                   frame.vertices, frame.count, matrix.data(), passthrough),
                 "draw stereoscopic game geometry");
         output[i] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
         output[i].pose = views[i].pose;
@@ -247,12 +293,38 @@ bool PactPresenter::renderEyes(const FrameData &frame, XrTime time,
     return true;
 }
 
+void PactPresenter::measureCadence(bool projected) {
+    const bool combat = config.inCombat && config.inCombat(config.user);
+    int &frames = cadenceFrames[combat];
+    int &other = cadenceFrames[!combat];
+    if (other > 0) other = 0;
+    if (frames < 0) return;
+    if (!projected || state != XR_SESSION_STATE_FOCUSED) {
+        frames = 0;
+        return;
+    }
+    // Measure continuous focused submissions, excluding the first 15 warm-up frames.
+    if (++frames == 15) cadenceStart = std::chrono::steady_clock::now();
+    if (frames == 195) {
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - cadenceStart).count();
+        char report[128];
+        std::snprintf(report, sizeof(report), "OpenXR %s: 180 submitted stereo frames in %.3f s (%.1f fps)",
+                      combat ? "combat" : "menu", seconds, 180.0 / seconds);
+        log(report);
+        frames = -1;
+    }
+}
+
 bool PactPresenter::xrFrame(const FrameData &game) {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     XrResult eventResult;
     while ((eventResult = xrPollEvent(xr, &event)) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)
             return false;
+        if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+            pointerProfilesDirty = true;
+            resetInput();
+        }
         if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             const auto &change = reinterpret_cast<const XrEventDataReferenceSpaceChangePending &>(event);
             if (change.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
@@ -263,11 +335,8 @@ bool PactPresenter::xrFrame(const FrameData &game) {
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto next = reinterpret_cast<const XrEventDataSessionStateChanged &>(event).state;
             if (state == XR_SESSION_STATE_FOCUSED && next != state) {
-                input("move");
-                input("fire");
-                input("aim", -1, -1);
+                resetInput();
                 input("suspend");
-                dragSource = -1;
             }
             state = next;
             if (state == XR_SESSION_STATE_READY && !running) {
@@ -297,6 +366,7 @@ bool PactPresenter::xrFrame(const FrameData &game) {
     if (referenceChange && timing.predictedDisplayTime >= referenceChange) {
         anchored = false;
         referenceChange = 0;
+        resetInput();
     }
     XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     std::array<XrCompositionLayerProjectionView, 2> views{};
@@ -305,6 +375,7 @@ bool PactPresenter::xrFrame(const FrameData &game) {
     end.displayTime = timing.predictedDisplayTime;
     end.environmentBlendMode = blend;
     if (timing.shouldRender && renderEyes(game, timing.predictedDisplayTime, views)) {
+        projection.layerFlags = xrModes.layerFlags(passthrough);
         projection.space = local;
         projection.viewCount = uint32_t(views.size());
         projection.views = views.data();
@@ -314,6 +385,7 @@ bool PactPresenter::xrFrame(const FrameData &game) {
     if (anchored && state == XR_SESSION_STATE_FOCUSED)
         syncInput(timing.predictedDisplayTime);
     check(xrEndFrame(session, &end), "submit OpenXR stereo frame");
+    measureCadence(end.layerCount > 0);
     if (end.layerCount && !submitted) {
         submitted = true;
         log("Submitted stereoscopic tabletop projection (two tracked views)");

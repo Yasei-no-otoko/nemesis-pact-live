@@ -1,5 +1,6 @@
 #include "pact_game.h"
 #include "art.h"
+#include "xr_console.h"
 #include "audio.h"
 #include <algorithm>
 #include <array>
@@ -51,7 +52,10 @@ enum class Action {
     Nova,
     Pause,
     Language,
-    Sound
+    Sound,
+    Room,
+    Eye,
+    Exit
 };
 struct Button {
     float x, y, w, h;
@@ -83,6 +87,12 @@ struct PactGame {
     std::filesystem::path profile;
     int best = 0;
     bool mutedAudio = false;
+    bool xr = false, roomSupported = false, opaqueSupported = true, eyeSupported = false;
+    bool room = true, eye = false, requestEye = false;
+    float leftX = -1, leftY = -1, pressTime = -1, pressX = -1, pressY = -1;
+    float uiX = -1, uiY = -1, rightX = -1, rightY = -1;
+
+    bool inCombat() const { return screen == Screen::Run && run && run->phase == Phase::Combat; }
 
     void save() const {
         if (profile.empty())
@@ -94,7 +104,7 @@ struct PactGame {
         if (!out)
             return;
         out << int(draw.japanese) << ' ' << ship << ' ' << level << ' ' << int(automatic) << ' ' << best
-            << ' ' << int(mutedAudio) << '\n';
+            << ' ' << int(mutedAudio) << ' ' << int(room) << '\n';
         out.close();
         std::error_code error;
         if (out)
@@ -119,6 +129,9 @@ struct PactGame {
                     automatic = a != 0;
                     best = std::max(0, b);
                     mutedAudio = m != 0;
+                    int savedRoom;
+                    if (in >> savedRoom)
+                        room = savedRoom != 0;
                 }
             }
         }
@@ -127,6 +140,7 @@ struct PactGame {
 
     void enter(Screen s) {
         screen = s;
+        uiX = uiY = -1;
         focus = selected = 0;
         feedback.clear();
         dirty = true;
@@ -228,6 +242,24 @@ struct PactGame {
         case Action::Sound:
             mutedAudio = !mutedAudio;
             save();
+            break;
+        case Action::Room:
+            if (roomSupported && opaqueSupported) {
+                room = !room;
+                save();
+            }
+            break;
+        case Action::Eye:
+            if (eyeSupported) {
+                if (eye)
+                    eye = false;
+                else
+                    requestEye = true;
+                feedback.clear();
+            }
+            break;
+        case Action::Exit:
+            quit = true;
             break;
         case Action::Launch:
             demo = false;
@@ -338,7 +370,20 @@ struct PactGame {
                 bool primary = false) {
         int id = int(buttons.size());
         buttons.push_back({x, y, w, h, a, index});
-        const bool hot = focus == id;
+        const bool hot = xr && inCombat()    ? hit(uiX, uiY) == id
+                         : xr && hoverX >= 0 ? hit(hoverX, hoverY) == id
+                                             : focus == id;
+        if (xr) {
+            Color face = primary ? mint : hot ? rgb(40, 66, 74) : rgb(22, 41, 51);
+            console::keycap(draw, x, y, w, h, face,
+                            hot       ? ivory
+                            : primary ? rgb(86, 154, 144)
+                                      : rgb(82, 106, 112),
+                            hot);
+            const float sz = std::min(30.f, (w - 38) / std::max(1.f, draw.measure(1, label)));
+            draw.text(x + 19, y + (h + sz * .65f) / 2 - 1, sz, label, primary ? ink : ivory);
+            return;
+        }
         Color bg = primary ? mint : hot ? rgb(41, 64, 67) : rgb(20, 35, 43);
         draw.rect(x, y, w, h, bg);
         draw.rect(x, y, w, 1, hot ? mint : lineColor);
@@ -348,9 +393,14 @@ struct PactGame {
         draw.text(x + 15, y + (h + sz * .62f) / 2, sz, label, primary ? ink : ivory);
     }
     void chapter(std::string title, std::string_view desc, std::string_view label) {
-        draw.rect(0, 0, 1280, 800, rgb(10, 21, 29));
+        if (xr) {
+            console::plate(draw, 12, 13, 1256, 774, 44, rgb(88, 111, 113));
+            console::plate(draw, 16, 17, 1248, 766, 41, rgb(13, 29, 38));
+            draw.rect(56, 78, 128, 4, mint);
+        } else
+            draw.rect(0, 0, 1280, 800, rgb(10, 21, 29));
         draw.rect(55, 80, 1170, 1, lineColor);
-        draw.text(56, 58, 17, label, brass, false, 2);
+        draw.text(56, 58, xr ? 22.f : 17.f, label, brass, false, 2);
         draw.text(56, 181, 80, title, ivory, true);
         draw.text(59, 230, 23, desc, muted);
     }
@@ -373,9 +423,17 @@ struct PactGame {
             const auto &c = run->choices[i];
             buttons.push_back({x, 287, 376, 252, Action::Select, i});
             const bool chosen = selected == i;
-            draw.rect(x, 287, 376, 252, chosen ? rgb(29, 53, 56) : rgb(19, 33, 42));
-            draw.rect(x, 287, 376, 3, (chosen || focus == int(buttons.size()) - 1) ? mint : lineColor);
-            draw.text(x + 20, 332, 17,
+            if (xr)
+                console::keycap(draw, x, 287, 376, 252, chosen ? rgb(26, 60, 61) : rgb(22, 42, 50),
+                                chosen                             ? mint
+                                : focus == int(buttons.size()) - 1 ? ivory
+                                                                   : lineColor,
+                                focus == int(buttons.size()) - 1);
+            else {
+                draw.rect(x, 287, 376, 252, chosen ? rgb(29, 53, 56) : rgb(19, 33, 42));
+                draw.rect(x, 287, 376, 3, (chosen || focus == int(buttons.size()) - 1) ? mint : lineColor);
+            }
+            draw.text(x + 20, 332, xr ? 22.f : 17.f,
                       chosen  ? "SELECTED"
                       : route ? "ROUTE"
                       : pact  ? "OFFER"
@@ -405,6 +463,95 @@ struct PactGame {
         }
         if (demo)
             button(1003, 690, 221, 55, "Take control", Action::TakeControl);
+    }
+    void combatKey(float x, console::Icon symbol, Action action, std::string_view label, Color accent,
+                   bool ready, const std::string &status) {
+        constexpr float y = 682, w = 236, h = 96;
+        const int id = int(buttons.size());
+        buttons.push_back({x, y, w, h, action, 0});
+        const bool hot = hit(uiX, uiY) == id;
+        const bool pressed = clock - pressTime < .20f && hit(pressX, pressY) == id;
+        const Color face = pressed ? rgb(54, 85, 88) : ready ? rgb(22, 41, 48) : rgb(24, 31, 39);
+        console::keycap(draw, x, y, w, h, face, hot ? ivory : ready ? accent : rgb(92, 106, 111), hot);
+        console::icon(draw, symbol, x + 38, y + 46, 20, ready ? accent : muted);
+        draw.text(x + 76, y + 43, 31, label, ivory);
+        draw.text(x + 76, y + 73, 23, status, ready ? accent : muted);
+    }
+    void xrHud() {
+        auto &w = *run;
+        constexpr Color steel = rgb(14, 31, 39);
+        const auto boss = std::find_if(w.enemies.begin(), w.enemies.end(),
+                                       [](const Enemy &e) { return e.type == Type::Boss && e.hp > 0; });
+        console::plate(draw, 24, 22, 520, 82, 12, steel);
+        draw.text(43, 57, 30, boss == w.enemies.end() ? sectors[w.stage].name : sectors[w.stage].boss, ivory);
+        if (boss != w.enemies.end())
+            console::meter(draw, 44, 72, 474, 12, 12, boss->hp / boss->maxHp, amber);
+        else
+            draw.text(44, 87, 22, "Wave " + num(w.wave + 1) + "    /    Score " + num(w.score), brass);
+        if (w.mode == Mode::FirstContact && w.time >= 8 && w.amendments && !w.broken)
+            button(655, 22, 168, 75, "Parley", Action::Parley);
+        if (w.mode != Mode::Training && !w.broken)
+            button(837, 22, 206, 75, "Break pact", Action::Break);
+        button(1057, 22, 197, 75, "Pause", Action::Pause);
+        if (demo)
+            button(977, 108, 277, 65, "Demo / Take control", Action::TakeControl);
+
+        console::plate(draw, 24, 682, 503, 96, 12, steel);
+        draw.text(44, 721, 26, "Hull", ivory);
+        draw.text(175, 721, 29, num(int(std::ceil(w.p.hp))) + "/" + num(int(w.p.maxHp)), ivory);
+        console::meter(draw, 44, 741, 181, 14, std::clamp(int(w.p.maxHp), 1, 16), w.p.hp / w.p.maxHp,
+                       w.p.hp <= 2 ? red : mint);
+        draw.rect(249, 700, 2, 56, lineColor);
+        draw.text(269, 721, 26, "Energy", ivory);
+        draw.text(407, 721, 29, num(int(w.p.energy)) + "%", amber);
+        console::meter(draw, 269, 741, 228, 14, 10, w.p.energy / 100.f, amber);
+        auto readiness = [](float cd) {
+            if (cd <= 0)
+                return std::string("Ready");
+            const int tenths = int(std::ceil(cd * 10));
+            return num(tenths / 10) + "." + num(tenths % 10) + " s";
+        };
+        combatKey(537, console::Icon::Shield, Action::Parry, "Parry", mint, w.p.parryCd <= 0,
+                  readiness(w.p.parryCd));
+        combatKey(780, console::Icon::Dash, Action::Dash, "Dash", rgb(130, 209, 251), w.p.dashCd <= 0,
+                  readiness(w.p.dashCd));
+        const bool charged = w.p.energy >= w.novaCost();
+        combatKey(1023, console::Icon::Nova, Action::Nova, "Nova", amber, charged,
+                  charged ? "Ready" : num(int(w.p.energy)) + "/" + num(int(w.novaCost())));
+    }
+    void xrControls() {
+        chapter("Flight controls.", "Point at the table. Pinch to confirm.", "PILOT HANDBOOK");
+        constexpr float y = 280;
+        for (int i = 0; i < 2; ++i) {
+            const float x = 56 + i * 591;
+            console::keycap(draw, x, y, 572, 188, rgb(19, 40, 49), lineColor, false);
+            const Color accent = i == 0 ? rgb(130, 209, 251) : mint;
+            console::icon(draw, i == 0 ? console::Icon::Move : console::Icon::Pinch, x + 48, y + 46, 18,
+                          accent);
+            draw.text(x + 85, y + 58, 35, i == 0 ? "Left hand" : "Right hand", accent);
+            draw.wrap(x + 24, y + 111, 520, 26,
+                      i == 0 ? "Pinch the playfield and drag to steer. Release to stop."
+                             : "Point and pinch to fire or press a combat key. Either hand can select menus.",
+                      ivory);
+        }
+        std::string_view roomLabel =
+            roomSupported && (!opaqueSupported || room) ? "Room view / On" : "Room view / Off";
+        if (roomSupported && opaqueSupported)
+            button(56, 503, 350, 75, roomLabel, Action::Room);
+        else
+            draw.text(73, 550, 26, roomLabel, muted);
+        if (eyeSupported)
+            button(424, 503, 383, 75, eye ? "Eye selection / On" : "Eye selection / Off", Action::Eye);
+        else
+            draw.text(443, 550, 25, "Eye input unavailable", muted);
+        button(827, 503, 383, 75, mutedAudio ? "Sound / Off" : "Sound / On", Action::Sound);
+        if (!feedback.empty())
+            draw.text(59, 627, 24, feedback, amber);
+        else if (eyeSupported)
+            draw.text(59, 627, 24, "Look at a button and pinch to choose it.", muted);
+        button(56, 670, 285, 76, "Back", Action::Back, 0, true);
+        if (helpReturn == Screen::Title)
+            button(915, 670, 295, 76, "Exit game", Action::Exit);
     }
     void hud() {
         auto &w = *run;
@@ -442,20 +589,28 @@ struct PactGame {
         draw.vertices.clear();
         buttons.clear();
         if (screen == Screen::Title) {
-            arena(draw, nullptr, Airframe::Vanguard, clock);
-            draw.rect(0, 0, 625, 800, rgb(9, 18, 26, 242));
+            arena(draw, nullptr, Airframe::Vanguard, clock, xr);
+            if (xr) {
+                console::plate(draw, 22, 20, 578, 756, 33, rgb(82, 104, 107));
+                console::plate(draw, 25, 23, 572, 750, 31, rgb(12, 28, 36));
+            } else
+                draw.rect(0, 0, 625, 800, rgb(9, 18, 26, 242));
             draw.rect(54, 74, 510, 1, lineColor);
             draw.text(57, 56, 18, "LIVING COVENANT", brass, false, 3.4f);
             draw.text(53, 231, 132, "NEMESIS", ivory, true, 1);
             draw.text(53, 347, 132, "PACT", brass, true, 1);
-            draw.text(57, 416, 34, "Negotiate the rules. Fight your deal.", ivory, true);
+            draw.text(57, 416, xr ? 29.f : 34.f,
+                      xr ? "Point at the table. Pinch to confirm." : "Negotiate the rules. Fight your deal.",
+                      ivory, !xr);
             button(57, 474, 487, 70, "Make first contact", Action::First, 0, true);
             button(57, 560, 487, 67, "Full campaign", Action::Campaign);
             button(57, 648, 235, 55, "Flight controls", Action::Help);
             button(309, 648, 235, 55, draw.japanese ? "English" : "日本語", Action::Language);
             if (best)
                 draw.text(59, 754, 20, "Best score  " + num(best), muted);
-            draw.text(756, 750, 21, "THE NOTARY  /  VERDIGRIS BASTION", brass, false, 1.4f);
+            if (xr)
+                console::plate(draw, 720, 710, 518, 57, 10, rgb(14, 32, 41));
+            draw.text(746, 748, xr ? 24.f : 21.f, "THE NOTARY  /  VERDIGRIS BASTION", brass, false, 1.4f);
         } else if (screen == Screen::Hangar) {
             chapter("Flight conditions.", "Choose an airframe, a campaign and a difficulty.",
                     "FULL CAMPAIGN   /   HANGAR");
@@ -480,6 +635,8 @@ struct PactGame {
             button(57, 660, 292, 68, "Launch", Action::Launch, 0, true);
             button(370, 660, 238, 68, "Back", Action::Back);
             button(657, 660, 323, 68, "Demo expedition", Action::Demo);
+        } else if (screen == Screen::Controls && xr) {
+            xrControls();
         } else if (screen == Screen::Controls) {
             chapter(
                 "Flight controls.",
@@ -556,9 +713,12 @@ struct PactGame {
             button(413, 676, 196, 68, "Back", Action::Back);
         } else if (run->phase == Phase::Combat) {
             arena(draw, run.get(),
-                  run->mode == Mode::FirstContact ? Airframe::Vanguard : static_cast<Airframe>(ship),
-                  clock);
-            hud();
+                  run->mode == Mode::FirstContact ? Airframe::Vanguard : static_cast<Airframe>(ship), clock,
+                  xr);
+            if (xr)
+                xrHud();
+            else
+                hud();
         } else if (run->phase == Phase::Dead || run->phase == Phase::Won) {
             int last = run->mode == Mode::Classic ? 2 : 5;
             chapter(run->phase == Phase::Won ? "Covenant fulfilled." : "Signal lost.",
@@ -578,7 +738,19 @@ struct PactGame {
             button(373, 681, 254, 65, "Main menu", Action::Home);
         } else
             cards();
-        if (hoverX >= 0 && hoverY >= 0) {
+        if (xr) {
+            if (leftX >= 0 && leftY >= 0 && (inCombat() || std::hypot(leftX - hoverX, leftY - hoverY) > 23))
+                console::leftPointer(draw, leftX, leftY, input.mx, input.my);
+            const bool targetHud = inCombat() && uiX >= 0 && uiY >= 0;
+            const float x = targetHud ? uiX : hoverX, y = targetHud ? uiY : hoverY;
+            if (rightX >= 0 && rightY >= 0 && std::hypot(rightX - x, rightY - y) > 23) {
+                draw.ring(rightX, rightY, 8, 4, ink, PACT_UI_Z, 24);
+                draw.ring(rightX, rightY, 8, 2, ivory, PACT_UI_Z, 24);
+            }
+            if (x >= 0 && y >= 0)
+                console::pointer(draw, x, y, hit(x, y) >= 0,
+                                 std::clamp(1.f - (clock - pressTime) * 5.f, 0.f, 1.f));
+        } else if (hoverX >= 0 && hoverY >= 0) {
             draw.ring(hoverX, hoverY, 8, 1.8f, ivory, PACT_UI_Z, 20);
             draw.disc(hoverX, hoverY, 1.6f, mint);
         }
@@ -588,9 +760,39 @@ struct PactGame {
         if (name == "suspend") {
             fire = false;
             input = Input{};
+            hoverX = hoverY = leftX = leftY = rightX = rightY = uiX = uiY = -1;
             audio.update(run.get(), true);
             if (screen == Screen::Run)
                 enter(Screen::Pause);
+            return;
+        }
+        if (name == "xr-left") {
+            leftX = x * 1280;
+            leftY = y * 800;
+            return;
+        }
+        if (name == "xr-right") {
+            rightX = x * 1280;
+            rightY = y * 800;
+            return;
+        }
+        if (name == "xr-ui-aim" || name == "xr-ui-click") {
+            if (!inCombat())
+                return;
+            uiX = x * 1280;
+            uiY = y * 800;
+            if (name == "xr-ui-click") {
+                if (dirty)
+                    render();
+                int id = hit(uiX, uiY);
+                if (id >= 0) {
+                    pressTime = clock;
+                    pressX = uiX;
+                    pressY = uiY;
+                    auto b = buttons[id];
+                    use(b.action, b.index);
+                }
+            }
             return;
         }
         if (name == "move") {
@@ -605,14 +807,19 @@ struct PactGame {
         if (name == "aim" || name == "click") {
             hoverX = x * 1280;
             hoverY = y * 800;
-            input.aimX = hoverX;
-            input.aimY = hoverY;
+            if (x >= 0 && y >= 0) {
+                input.aimX = hoverX;
+                input.aimY = hoverY;
+            }
             if (dirty)
                 render();
             int id = hit(hoverX, hoverY);
             if (id >= 0) {
                 focus = id;
                 if (name == "click") {
+                    pressTime = clock;
+                    pressX = hoverX;
+                    pressY = hoverY;
                     auto b = buttons[id];
                     use(b.action, b.index);
                 }
@@ -659,7 +866,8 @@ struct PactGame {
                 constexpr float step = 1.f / 120.f;
                 accumulator += dt;
                 while (accumulator + .00000001f >= step && run->phase == Phase::Combat) {
-                    input.autoAim = automatic || run->mode == Mode::FirstContact;
+                    input.autoAim =
+                        (automatic || run->mode == Mode::FirstContact) && !(xr && fire && hoverX >= 0);
                     input.shoot = input.autoAim || fire;
                     run->step(step, demo ? demoInput(*run) : input);
                     accumulator -= step;
@@ -689,6 +897,42 @@ PactGame *pact_game_create() {
 void pact_game_configure(PactGame *g, const char *folder, const char *lang) {
     if (g)
         g->configure(folder, lang);
+}
+void pact_game_configure_xr(PactGame *g, bool passthrough, bool opaque, bool gaze) {
+    if (!g)
+        return;
+    g->xr = true;
+    g->roomSupported = passthrough;
+    g->opaqueSupported = opaque;
+    g->eyeSupported = gaze;
+    if (!gaze)
+        g->eye = false;
+    g->dirty = true;
+}
+bool pact_game_in_combat(const PactGame *g) { return g && g->inCombat(); }
+bool pact_game_is_button(PactGame *g, float u, float v) {
+    if (!g || u < 0 || u > 1 || v < 0 || v > 1)
+        return false;
+    if (g->dirty)
+        g->render();
+    return g->hit(u * 1280, v * 800) >= 0;
+}
+bool pact_game_wants_room(const PactGame *g) {
+    return g && g->roomSupported && (g->room || !g->opaqueSupported);
+}
+bool pact_game_wants_ui_gaze(const PactGame *g) { return g && g->eye && g->eyeSupported; }
+bool pact_game_take_gaze_request(PactGame *g) {
+    if (!g || !g->requestEye)
+        return false;
+    g->requestEye = false;
+    return true;
+}
+void pact_game_gaze_permission(PactGame *g, bool granted) {
+    if (!g)
+        return;
+    g->eye = g->eyeSupported && granted;
+    g->feedback = granted ? "" : "Eye access is off. Point with either hand.";
+    g->dirty = true;
 }
 void pact_game_destroy(PactGame *g) { delete g; }
 const PactVertex *pact_game_vertices(PactGame *g, uint32_t *count) {

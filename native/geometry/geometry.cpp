@@ -17,10 +17,18 @@ struct Camera {
     uint32_t srgb;
 };
 struct Target {
-    VkImage color{}, depth{};
-    VkDeviceMemory depthMemory{};
-    VkImageView colorView{}, depthView{};
+    VkImage color{};
+    VkImageView colorView{};
     VkFramebuffer framebuffer{};
+};
+struct Attachment {
+    VkImage image{};
+    VkDeviceMemory memory{};
+    VkImageView view{};
+};
+struct Scratch {
+    uint32_t width{}, height{};
+    Attachment color, depth;
 };
 } // namespace
 
@@ -32,12 +40,15 @@ struct PactGeometry {
     VkRenderPass pass{};
     VkPipeline pipeline{};
     VkFormat format = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkBuffer buffer{};
     VkDeviceMemory allocation{};
     void *mapped{};
     VkDeviceSize capacity{};
     bool coherent{};
     std::vector<Target> targets;
+    // One frame is in flight. All swapchain images of equal size share transient attachments.
+    std::vector<Scratch> scratch;
 
     uint32_t memoryType(uint32_t allowed, VkMemoryPropertyFlags flags) const {
         for (uint32_t i = 0; i < memory.memoryTypeCount; ++i)
@@ -95,9 +106,11 @@ struct PactGeometry {
     void freeTarget(Target &t) {
         vkDestroyFramebuffer(device, t.framebuffer, nullptr);
         vkDestroyImageView(device, t.colorView, nullptr);
-        vkDestroyImageView(device, t.depthView, nullptr);
-        vkDestroyImage(device, t.depth, nullptr);
-        vkFreeMemory(device, t.depthMemory, nullptr);
+    }
+    void freeAttachment(Attachment &a) {
+        vkDestroyImageView(device, a.view, nullptr);
+        vkDestroyImage(device, a.image, nullptr);
+        vkFreeMemory(device, a.memory, nullptr);
     }
     bool view(VkImage image, VkFormat fmt, VkImageAspectFlags aspect, VkImageView &result) {
         VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -107,37 +120,78 @@ struct PactGeometry {
         info.subresourceRange = {aspect, 0, 1, 0, 1};
         return vkCreateImageView(device, &info, nullptr, &result) == VK_SUCCESS;
     }
-    bool makeTarget(Target &t, VkImage color, uint32_t w, uint32_t h) {
-        t.color = color;
+    bool makeAttachment(Attachment &a, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage,
+                        VkImageAspectFlags aspect) {
         VkImageCreateInfo img{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         img.imageType = VK_IMAGE_TYPE_2D;
-        img.format = VK_FORMAT_D16_UNORM;
+        img.format = fmt;
         img.extent = {w, h, 1};
         img.mipLevels = img.arrayLayers = 1;
-        img.samples = VK_SAMPLE_COUNT_1_BIT;
-        img.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        if (vkCreateImage(device, &img, nullptr, &t.depth) != VK_SUCCESS)
-            return false;
+        img.samples = samples;
+        img.usage = usage | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+        if (vkCreateImage(device, &img, nullptr, &a.image) != VK_SUCCESS) {
+            if (samples != VK_SAMPLE_COUNT_1_BIT)
+                return false;
+            img.usage = usage;
+            if (vkCreateImage(device, &img, nullptr, &a.image) != VK_SUCCESS)
+                return false;
+        }
         VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(device, t.depth, &req);
+        vkGetImageMemoryRequirements(device, a.image, &req);
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         alloc.allocationSize = req.size;
-        alloc.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (alloc.memoryTypeIndex == UINT32_MAX ||
-            vkAllocateMemory(device, &alloc, nullptr, &t.depthMemory) != VK_SUCCESS ||
-            vkBindImageMemory(device, t.depth, t.depthMemory, 0) != VK_SUCCESS ||
-            !view(color, format, VK_IMAGE_ASPECT_COLOR_BIT, t.colorView) ||
-            !view(t.depth, img.format, VK_IMAGE_ASPECT_DEPTH_BIT, t.depthView))
+        uint32_t candidates = req.memoryTypeBits;
+        alloc.memoryTypeIndex = memoryType(candidates, VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT);
+        if ((img.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) && alloc.memoryTypeIndex != UINT32_MAX) {
+            candidates &= ~(1u << alloc.memoryTypeIndex);
+            if (vkAllocateMemory(device, &alloc, nullptr, &a.memory) != VK_SUCCESS)
+                a.memory = VK_NULL_HANDLE;
+        }
+        if (!a.memory) {
+            alloc.memoryTypeIndex = memoryType(candidates, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            if (alloc.memoryTypeIndex == UINT32_MAX ||
+                vkAllocateMemory(device, &alloc, nullptr, &a.memory) != VK_SUCCESS)
+                return false;
+        }
+        return vkBindImageMemory(device, a.image, a.memory, 0) == VK_SUCCESS &&
+               view(a.image, fmt, aspect, a.view);
+    }
+    bool makeTarget(Target &t, VkImage color, uint32_t w, uint32_t h) {
+        t.color = color;
+        if (!view(color, format, VK_IMAGE_ASPECT_COLOR_BIT, t.colorView))
             return false;
-        VkImageView views[]{t.colorView, t.depthView};
+        auto shared = std::find_if(scratch.begin(), scratch.end(), [=](const Scratch &s) {
+            return s.width == w && s.height == h;
+        });
+        const bool resolve = samples != VK_SAMPLE_COUNT_1_BIT;
+        if (shared == scratch.end()) {
+            scratch.push_back({w, h});
+            shared = scratch.end() - 1;
+            if (!makeAttachment(shared->depth, w, h, VK_FORMAT_D16_UNORM,
+                                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) ||
+                (resolve && !makeAttachment(shared->color, w, h, format,
+                                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT))) {
+                freeAttachment(shared->color);
+                freeAttachment(shared->depth);
+                scratch.pop_back();
+                return false;
+            }
+        }
+        VkImageView views[]{resolve ? shared->color.view : t.colorView, shared->depth.view, t.colorView};
         VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         fb.renderPass = pass;
-        fb.attachmentCount = 2;
+        fb.attachmentCount = resolve ? 3 : 2;
         fb.pAttachments = views;
         fb.width = w;
         fb.height = h;
         fb.layers = 1;
         return vkCreateFramebuffer(device, &fb, nullptr, &t.framebuffer) == VK_SUCCESS;
+    }
+    VkSampleCountFlags formatSamples(VkFormat fmt, VkImageUsageFlags usage) const {
+        VkImageFormatProperties props{};
+        const auto r = vkGetPhysicalDeviceImageFormatProperties(physical, fmt, VK_IMAGE_TYPE_2D,
+            VK_IMAGE_TILING_OPTIMAL, usage | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, 0, &props);
+        return r == VK_SUCCESS ? props.sampleCounts : 0;
     }
     VkShaderModule module(const uint32_t *words, size_t bytes) {
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -149,34 +203,54 @@ struct PactGeometry {
     }
     bool build(VkFormat fmt) {
         format = fmt;
-        VkAttachmentDescription attachments[2]{};
+        const bool resolve = samples != VK_SAMPLE_COUNT_1_BIT;
+        VkAttachmentDescription attachments[3]{};
         attachments[0].format = fmt;
-        attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
+        attachments[0].samples = samples;
         attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        attachments[0].initialLayout = attachments[0].finalLayout =
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[0].storeOp = resolve ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+        attachments[0].initialLayout = resolve ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         attachments[1].format = VK_FORMAT_D16_UNORM;
-        attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
+        attachments[1].samples = samples;
         attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        attachments[2].format = fmt;
+        attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
+        attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        attachments[2].initialLayout = attachments[2].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         for (auto &a : attachments) {
             a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         }
         VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
-            depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+            depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL},
+            resolved{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         sub.colorAttachmentCount = 1;
         sub.pColorAttachments = &color;
         sub.pDepthStencilAttachment = &depth;
+        sub.pResolveAttachments = resolve ? &resolved : nullptr;
+        // Consecutive eyes can reuse exactly the same transient color/depth images.
+        VkSubpassDependency reuse{};
+        reuse.srcSubpass = VK_SUBPASS_EXTERNAL;
+        reuse.dstSubpass = 0;
+        reuse.srcStageMask = reuse.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        reuse.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        reuse.dstAccessMask = reuse.srcAccessMask | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        reuse.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        rp.attachmentCount = 2;
+        rp.attachmentCount = resolve ? 3 : 2;
         rp.pAttachments = attachments;
         rp.subpassCount = 1;
         rp.pSubpasses = &sub;
+        rp.dependencyCount = 1;
+        rp.pDependencies = &reuse;
         if (vkCreateRenderPass(device, &rp, nullptr, &pass) != VK_SUCCESS)
             return false;
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Camera)};
@@ -216,7 +290,7 @@ struct PactGeometry {
         rs.frontFace = VK_FRONT_FACE_CLOCKWISE;
         rs.lineWidth = 1;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        ms.rasterizationSamples = samples;
         VkPipelineDepthStencilStateCreateInfo ds{
             VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         ds.depthTestEnable = ds.depthWriteEnable = VK_TRUE;
@@ -270,12 +344,54 @@ void pact_geometry_release_target(PactGeometry *g) {
     for (auto &t : g->targets)
         g->freeTarget(t);
     g->targets.clear();
+    for (auto &s : g->scratch) {
+        g->freeAttachment(s.color);
+        g->freeAttachment(s.depth);
+    }
+    g->scratch.clear();
     vkDestroyPipeline(g->device, g->pipeline, nullptr);
     vkDestroyPipelineLayout(g->device, g->layout, nullptr);
     vkDestroyRenderPass(g->device, g->pass, nullptr);
     g->pipeline = VK_NULL_HANDLE;
     g->layout = VK_NULL_HANDLE;
     g->pass = VK_NULL_HANDLE;
+    g->samples = VK_SAMPLE_COUNT_1_BIT;
+}
+uint32_t pact_geometry_prepare_targets(PactGeometry *g, VkFormat fmt, const PactColorTarget *targets,
+                                       uint32_t count, bool multisample) {
+    if (!g || !targets || !count)
+        return 0;
+    pact_geometry_release_target(g);
+    VkSampleCountFlags supported = 0;
+    if (multisample) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(g->physical, &props);
+        supported = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts &
+                    g->formatSamples(fmt, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &
+                    g->formatSamples(VK_FORMAT_D16_UNORM, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    }
+    for (const auto samples : {VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_2_BIT, VK_SAMPLE_COUNT_1_BIT}) {
+        if (samples != VK_SAMPLE_COUNT_1_BIT && !(samples & supported))
+            continue;
+        g->samples = samples;
+        if (g->build(fmt)) {
+            for (uint32_t i = 0; i < count; ++i) {
+                const auto &dst = targets[i];
+                Target t;
+                if (!g->makeTarget(t, dst.image, dst.width, dst.height)) {
+                    g->freeTarget(t);
+                    break;
+                }
+                g->targets.push_back(t);
+            }
+            if (g->targets.size() == count)
+                return static_cast<uint32_t>(samples);
+        }
+        // Complete preparation before recording either eye, so no command buffer references
+        // the failed pass, framebuffer or images when falling back to a smaller sample count.
+        pact_geometry_release_target(g);
+    }
+    return 0;
 }
 void pact_geometry_destroy(PactGeometry *g) {
     if (!g)
@@ -285,7 +401,8 @@ void pact_geometry_destroy(PactGeometry *g) {
     delete g;
 }
 bool pact_geometry_draw(PactGeometry *g, VkCommandBuffer cmd, VkImage color, VkFormat fmt, uint32_t w,
-                        uint32_t h, const PactVertex *vertices, uint32_t count, const float *xrMatrix) {
+                        uint32_t h, const PactVertex *vertices, uint32_t count, const float *xrMatrix,
+                        bool transparentBackground) {
     if (!g || !color || !w || !h || (count && !vertices))
         return false;
     if (g->pass && g->format != fmt)
@@ -308,7 +425,8 @@ bool pact_geometry_draw(PactGeometry *g, VkCommandBuffer cmd, VkImage color, VkF
     const VkViewport viewport{0, 0, float(w), float(h), 0, 1};
     const VkRect2D rect{{0, 0}, {w, h}};
     VkClearValue clear[2]{};
-    clear[0].color = {{.014f, .022f, .033f, 1.f}};
+    if (!transparentBackground)
+        clear[0].color = {{.014f, .022f, .033f, 1.f}};
     clear[1].depthStencil = {1, 0};
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = g->pass;

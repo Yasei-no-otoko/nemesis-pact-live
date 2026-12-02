@@ -1,5 +1,6 @@
 #pragma once
 #include "pact_present.h"
+#include "xr_hands.h"
 
 #ifdef _WIN32
 #include <volk.h>
@@ -11,6 +12,7 @@
 #endif
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <openxr/openxr.h>
@@ -18,6 +20,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "xr_gaze.h"
+#include "xr_modes.h"
 
 inline void require(bool condition, const char *why) {
     if (!condition)
@@ -78,12 +82,21 @@ struct PactPresenter {
     XrPosef table{};
     bool anchored{};
     XrTime referenceChange{};
-    int dragSource{-1};
-    float dragX{}, dragY{};
+    hands::Controls handControls;
+    std::array<hands::PressLatch, 6> buttonEdges{};
+    bool pointerProfilesDirty = true;
+    std::array<bool, 2> opticalHand{};
+    bool reportedHandSelect{}, reportedHandMove{}, reportedHandFire{}, reportedGazeSelect{};
 
     XrEnvironmentBlendMode blend{};
+    XrPresentationModes xrModes;
+    XrGaze gaze;
+    bool passthrough{};
     XrSessionState state{XR_SESSION_STATE_UNKNOWN};
     bool running{}, submitted{}, handProfile{}, mouseProfile{};
+    std::array<int, 2> cadenceFrames{};
+    std::chrono::steady_clock::time_point cadenceStart{};
+    void measureCadence(bool projected);
 
     XrActionSet actionSet{};
     XrAction ray{}, select{}, stick{};
@@ -108,6 +121,7 @@ struct PactPresenter {
     bool xrFrame(const FrameData &);
     void initActions();
     void syncInput(XrTime time);
+    void resetInput();
     void setupEyes();
     void setupFlatChain(uint32_t width, uint32_t height);
     bool renderEyes(const FrameData &, XrTime time, std::array<XrCompositionLayerProjectionView, 2> &);

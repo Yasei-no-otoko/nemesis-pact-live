@@ -1,5 +1,6 @@
 #include "art.h"
 #include "pact_locale.h"
+#include "table_art.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -198,9 +199,7 @@ static Mesh mesh(Shape s) {
             face(m, {0, 0, -.5f}, b, a);
             continue;
         }
-        auto ring = [](Vec p, float radius, float height) {
-            return Vec{p.x * radius, p.y * radius, height};
-        };
+        auto ring = [](Vec p, float radius, float height) { return Vec{p.x * radius, p.y * radius, height}; };
         Vec topA = ring(a, .84f, .5f), topB = ring(b, .84f, .5f), midA = ring(a, 1, .3f),
             midB = ring(b, 1, .3f);
         Vec lowA = ring(a, 1, -.33f), lowB = ring(b, 1, -.33f);
@@ -218,7 +217,7 @@ static const Mesh &primitive(Shape s) {
                                          mesh(Shape::engraving), mesh(Shape::bezel)};
     return all[static_cast<int>(s)];
 }
-template <size_t N> Model assemble(const Part (&parts)[N], bool ground = false) {
+template <size_t N> Model assemble(const Part (&parts)[N], bool ground = false, bool tabletop = false) {
     Model m;
     for (const auto &p : parts) {
         float ca = std::cos(p.angle), sa = std::sin(p.angle), ct = std::cos(p.tilt), st = std::sin(p.tilt);
@@ -248,6 +247,19 @@ template <size_t N> Model assemble(const Part (&parts)[N], bool ground = false) 
                 return int(255 * std::pow(std::clamp((lit + shine) / (1.f + .42f * lit), 0.f, 1.f), .77f));
             };
             Color color = rgb(channel(p.r), channel(p.g), channel(p.b));
+            if (tabletop) {
+                // The satin case and metallic miniatures catch a warm key and a cool
+                // sky reflection. Narrow highlights reveal the bevels on dark alloy.
+                float sky = std::clamp(nz / l * .5f + .5f, 0.f, 1.f);
+                float reflection = std::max(0.f, (-.24f * nx - .29f * ny + .927f * nz) / l);
+                float spec = std::pow(reflection, 4.f + 20.f * (1 - p.rough)) * (.06f + p.metal * .36f);
+                auto shade = [&](float base, float warmth, float fill) {
+                    float lit = base * (.23f + .30f * sky * fill + 1.2f * light * warmth + p.emit * .85f) +
+                                spec * warmth + p.metal * .030f * sky * fill;
+                    return int(255 * std::pow(std::clamp(lit / (1.f + .40f * lit), 0.f, 1.f), .58f));
+                };
+                color = rgb(shade(p.r, 1.06f, .86f), shade(p.g, .98f, 1.03f), shade(p.b, .87f, 1.16f));
+            }
             for (Vec v : {a, b, c})
                 m.vertices.push_back({v.x, v.y, v.z, color});
         }
@@ -255,35 +267,82 @@ template <size_t N> Model assemble(const Part (&parts)[N], bool ground = false) 
     return m;
 }
 static void instance(Draw &d, const Model &m, float x, float y, float heading, float scale, float elevation,
-                     bool flash = false) {
+                     bool flash = false, bool tabletop = false) {
     float cs = std::cos(heading) * scale, sn = std::sin(heading) * scale;
-    for (auto v : m.vertices)
-        d.vertices.push_back({x + cs * v.x - sn * v.y, y + sn * v.x + cs * v.y, elevation + v.z * scale,
-                              flash ? ivory : v.rgba});
+    for (auto v : m.vertices) {
+        Color paint = v.rgba;
+        if (flash) {
+            if (tabletop) {
+                auto lit = [paint](int n) { return int(((paint >> n) & 255) * .65f + 255 * .35f); };
+                paint = rgb(lit(0), lit(8), lit(16));
+            } else
+                paint = ivory;
+        }
+        d.vertices.push_back(
+            {x + cs * v.x - sn * v.y, y + sn * v.x + cs * v.y, elevation + v.z * scale, paint});
+    }
 }
-void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t) {
-    static const Model maps[] = {assemble(floor0, true),     assemble(floor1, true),
-                                 assemble(floor2, true),     assemble(floor3, true),
-                                 assemble(floor4, true),     assemble(floor5, true),
-                                 assemble(titleFloor, true), assemble(contactFloor, true)};
-    static const Model bosses[] = {assemble(boss0), assemble(boss1), assemble(boss2),
-                                   assemble(boss3), assemble(boss4), assemble(boss5)};
-    static const Model ships[] = {assemble(vanguard), assemble(wraith), assemble(bastion)};
-    static const Model enemies[] = {assemble(chaser), assemble(turret), assemble(spinner),
-                                    assemble(lancer), assemble(warden), assemble(harrier),
-                                    assemble(prism),  assemble(carrier)};
+void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr) {
     int stage = w ? std::clamp(w->stage, 0, 5) : 0;
-    const auto &floor = maps[w ? (w->mode == pact::Mode::FirstContact ? 7 : stage) : 6].vertices;
-    d.vertices.insert(d.vertices.end(), floor.begin(), floor.end());
+    if (xr) {
+        table::chassis(d, stage, w, t);
+    } else {
+        static const Model maps[] = {assemble(floor0, true),     assemble(floor1, true),
+                                     assemble(floor2, true),     assemble(floor3, true),
+                                     assemble(floor4, true),     assemble(floor5, true),
+                                     assemble(titleFloor, true), assemble(contactFloor, true)};
+        const auto &floor = maps[w ? (w->mode == pact::Mode::FirstContact ? 7 : stage) : 6].vertices;
+        d.vertices.insert(d.vertices.end(), floor.begin(), floor.end());
+    }
+    struct Miniatures {
+        Model bosses[6], ships[3], enemies[8];
+        explicit Miniatures(bool tabletop)
+            : bosses{assemble(boss0, false, tabletop), assemble(boss1, false, tabletop),
+                     assemble(boss2, false, tabletop), assemble(boss3, false, tabletop),
+                     assemble(boss4, false, tabletop), assemble(boss5, false, tabletop)},
+              ships{assemble(vanguard, false, tabletop), assemble(wraith, false, tabletop),
+                    assemble(bastion, false, tabletop)},
+              enemies{assemble(chaser, false, tabletop),  assemble(turret, false, tabletop),
+                      assemble(spinner, false, tabletop), assemble(lancer, false, tabletop),
+                      assemble(warden, false, tabletop),  assemble(harrier, false, tabletop),
+                      assemble(prism, false, tabletop),   assemble(carrier, false, tabletop)} {}
+    };
+    auto library = [](bool immersive) -> const Miniatures & {
+        if (immersive) {
+            static const Miniatures models(true);
+            return models;
+        }
+        static const Miniatures models(false);
+        return models;
+    };
+    const auto &models = library(xr);
+    const auto &bosses = models.bosses;
+    const auto &ships = models.ships;
+    const auto &enemies = models.enemies;
     if (!w) {
+        if (xr) {
+            table::contactShadow(d, 933, 358, 166);
+            pact::Enemy seal;
+            seal.x = 933;
+            seal.y = 358;
+            seal.r = 63;
+            seal.hp = seal.maxHp = 1;
+            seal.rot = t * .12f;
+            table::bossCrown(d, seal, 0, t, 2.03f);
+            table::contactShadow(d, 926, 650, 36);
+        }
         instance(d, bosses[0], 933, 358, t * .12f, 2.03f, 3);
         instance(d, ships[0], 926, 650, -1.48f + .06f * std::sin(t * .52f), 1.45f, 10);
         return;
     }
     const auto zone = w->zone();
     if (zone.r > 0) {
-        d.disc(zone.x, zone.y, zone.r, rgb(85, 174, 140, 62), 1, 64);
-        d.ring(zone.x, zone.y, zone.r, 3, mint, 2);
+        if (xr)
+            table::sanctuary(d, zone, t, std::hypot(w->p.x - zone.x, w->p.y - zone.y) < zone.r);
+        else {
+            d.disc(zone.x, zone.y, zone.r, rgb(85, 174, 140, 62), 1, 64);
+            d.ring(zone.x, zone.y, zone.r, 3, mint, 2);
+        }
     }
     for (const auto &p : w->pickups) {
         d.disc(p.x, p.y, 6, brass, 14, 4);
@@ -298,9 +357,18 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t) {
         }
         const bool boss = e.type == pact::Type::Boss;
         float a = e.type == pact::Type::Chaser ? std::atan2(w->p.y - e.y, w->p.x - e.x) : e.rot;
-        instance(d, boss ? bosses[stage] : enemies[int(e.type)], e.x, e.y, a, 1, 7, e.hit > .08f);
+        if (xr) {
+            table::contactShadow(d, e.x, e.y, boss ? e.r * 1.36f : e.r);
+            if (boss)
+                table::bossCrown(d, e, stage, t);
+        }
+        instance(d, boss ? bosses[stage] : enemies[int(e.type)], e.x, e.y, a, 1, 7, e.hit > .048f, xr);
         if (e.elite)
             d.ring(e.x, e.y, e.r + 4, 1.8f, amber, 17);
+        if (xr) {
+            table::telegraph(d, e, t);
+            continue;
+        }
         if (e.tell == pact::Tell::Ring)
             d.ring(e.x, e.y, 90 + std::sin(t * 7) * 6, 2, amber, 25);
         if (e.tell == pact::Tell::Fan || e.tell == pact::Tell::Laser) {
@@ -314,6 +382,10 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t) {
         }
     }
     for (const auto &l : w->lasers) {
+        if (xr) {
+            table::laser(d, l, t);
+            continue;
+        }
         float ex = l.x + 1530 * std::cos(l.angle), ey = l.y + 1530 * std::sin(l.angle);
         d.line(l.x, l.y, ex, ey, l.active ? l.width : 2, l.active ? rgb(255, 106, 193) : rgb(191, 116, 166),
                27);
@@ -332,13 +404,21 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t) {
             d.disc(c.x, c.y, 4, ink, 20, 6);
         }
     }
-    instance(d, ships[int(kit)], p.x, p.y, p.angle, 1, 10, p.inv > 0 && std::sin(t * 30) > .5f);
+    if (xr) {
+        table::contactShadow(d, p.x, p.y, 24);
+        table::pilotDrive(d, p, t);
+    }
+    instance(d, ships[int(kit)], p.x, p.y, p.angle, 1, 10, !xr && p.inv > 0 && std::sin(t * 30) > .5f);
     d.disc(p.x, p.y, 3.5f, ivory, 48);
-    if (p.parry > 0)
+    if (!xr && p.parry > 0)
         d.ring(p.x, p.y, 78, 3.5f, mint, 30);
-    if (p.dash > 0)
+    if (!xr && p.dash > 0)
         d.ring(p.x, p.y, 24, 3, mint, 30);
     for (const auto &b : w->bullets) {
+        if (xr) {
+            table::projectile(d, b);
+            continue;
+        }
         auto c = b.reflected ? mint : b.hostile ? (b.shape ? amber : red) : rgb(143, 218, 239);
         if (!b.hostile)
             d.line(b.x - b.vx * .012f, b.y - b.vy * .012f, b.x, b.y, b.r * 1.4f, c, 34);

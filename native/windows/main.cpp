@@ -46,6 +46,8 @@ void logMessage(void* context, const char* message) {
 void input(void* context, const char* action, float x, float y) {
     pact_game_event(static_cast<App*>(context)->game, action, x, y);
 }
+bool inCombat(void* user) { return pact_game_in_combat(static_cast<App*>(user)->game); }
+bool isButton(void* user, float u, float v) { return pact_game_is_button(static_cast<App*>(user)->game,u,v); }
 
 void key(App& app, unsigned code, bool down) {
     if (code >= app.keys.size() || app.keys[code] == down) return;
@@ -148,9 +150,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                                area.bottom - area.top, nullptr, nullptr, instance, &app);
     if (!window) return 1;
     ShowWindow(window, app.xr ? SW_SHOWMINNOACTIVE : show);
-    PactConfig config{app.xr, window, instance, nullptr, input, &app, logMessage};
+    PactConfig config{app.xr, window, instance, nullptr, input, &app, logMessage, inCombat, isButton};
     auto* presenter = pact_create(&config);
     bool success = presenter != nullptr;
+    if (success && app.xr) pact_game_configure_xr(game.get(),pact_supports_passthrough(presenter),
+                                                  pact_supports_opaque(presenter),pact_supports_gaze(presenter));
     if (!success && !frameLimit) {
         const auto why = (app.xr ? std::string("OpenXR startup failed.\n") : std::string("Vulkan startup failed.\n")) + app.lastLog;
         MessageBoxA(window, why.c_str(), "NEMESIS PACT", MB_OK | MB_ICONERROR);
@@ -171,6 +175,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             continue;
         }
         const auto now = Clock::now();
+        if (app.xr) {
+            if (pact_game_take_gaze_request(game.get())) pact_game_gaze_permission(game.get(),true);
+            pact_set_xr_preferences(presenter,pact_game_wants_room(game.get()),pact_game_wants_ui_gaze(game.get()));
+        }
         pact_game_update(game.get(), std::min(std::chrono::duration<float>(now - previous).count(), 0.1f));
         previous = now;
         uint32_t count = 0;

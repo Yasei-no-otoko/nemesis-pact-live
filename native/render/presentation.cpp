@@ -338,6 +338,7 @@ PactPresenter::~PactPresenter() {
     for (auto space : rays)
         if (space)
             xrDestroySpace(space);
+    gaze.release();
 
     if (view)
         xrDestroySpace(view);

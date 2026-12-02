@@ -19,6 +19,8 @@ struct App {
     PactGame* game = nullptr;
     PactPresenter* presenter = nullptr;
     bool xr = false, resumed = false, failed = false;
+    bool waitingForEyePermission = false;
+    jmethodID askEye{}, hasEye{}, eyeResult{};
     int stick = -1, trigger = -1;
     float stickX = 0, stickY = 0;
     std::array<bool, 256> keys{};
@@ -27,6 +29,27 @@ struct App {
 };
 void input(void* user, const char* action, float x, float y) {
     if (auto* game = static_cast<App*>(user)->game) pact_game_event(game, action, x, y);
+}
+bool inCombat(void* user) { return pact_game_in_combat(static_cast<App*>(user)->game); }
+bool isButton(void* user, float u, float v) { return pact_game_is_button(static_cast<App*>(user)->game,u,v); }
+void updateXrControls(App& app) {
+    auto activity = app.os->activity->clazz;
+    if (pact_game_take_gaze_request(app.game) && !app.waitingForEyePermission) {
+        if (app.env->CallBooleanMethod(activity, app.hasEye)) {
+            pact_game_gaze_permission(app.game, true);
+        } else {
+            app.waitingForEyePermission = true;
+            app.env->CallVoidMethod(activity, app.askEye);
+        }
+    }
+    if (app.waitingForEyePermission) {
+        const int result = app.env->CallIntMethod(activity, app.eyeResult);
+        if (result != 0) {
+            app.waitingForEyePermission = false;
+            pact_game_gaze_permission(app.game, result > 0);
+        }
+    }
+    pact_set_xr_preferences(app.presenter, pact_game_wants_room(app.game), pact_game_wants_ui_gaze(app.game));
 }
 void logMessage(void* user, const char* message) {
     static_cast<App*>(user)->lastLog = message;
@@ -45,7 +68,12 @@ void clearControls(App& app) {
 void command(android_app* os, int32_t cmd) {
     auto& app = *static_cast<App*>(os->userData);
     switch (cmd) {
-    case APP_CMD_RESUME: app.resumed = true; app.last = Clock::now(); break;
+    case APP_CMD_RESUME:
+        app.resumed = true;
+        app.last = Clock::now();
+        if (app.xr && pact_game_wants_ui_gaze(app.game) && !app.env->CallBooleanMethod(os->activity->clazz,app.hasEye))
+            pact_game_gaze_permission(app.game, false);
+        break;
     case APP_CMD_PAUSE:
         app.resumed = false;
         clearControls(app);
@@ -157,6 +185,11 @@ void android_main(android_app* os) {
     auto isXr = app.env->GetMethodID(klass, "usesOpenXR", "()Z");
     auto showError = app.env->GetMethodID(klass, "showGraphicsFailure", "(Ljava/lang/String;)V");
     app.xr = app.env->CallBooleanMethod(activity->clazz, isXr);
+    if (app.xr) {
+        app.askEye = app.env->GetMethodID(klass,"askEyePermission","()V");
+        app.hasEye = app.env->GetMethodID(klass,"hasEyePermission","()Z");
+        app.eyeResult = app.env->GetMethodID(klass,"eyePermissionResult","()I");
+    }
     app.env->DeleteLocalRef(klass);
     app.game = pact_game_create();
     if (app.game) {
@@ -179,11 +212,14 @@ void android_main(android_app* os) {
         }
         if (!active) continue;
         if (!app.presenter) {
-            PactConfig config{app.xr, os->window, activity->vm, activity->clazz, input, &app, logMessage};
+            PactConfig config{app.xr, os->window, activity->vm, activity->clazz, input, &app, logMessage, inCombat, isButton};
             app.presenter = pact_create(&config);
             app.last = Clock::now();
             if (!app.presenter) { reportFailure(app, showError); continue; }
+            if (app.xr) pact_game_configure_xr(app.game,pact_supports_passthrough(app.presenter),
+                                                pact_supports_opaque(app.presenter),pact_supports_gaze(app.presenter));
         }
+        if (app.xr) updateXrControls(app);
         const auto now = Clock::now();
         pact_game_update(app.game, std::min(std::chrono::duration<float>(now - app.last).count(), .1f));
         app.last = now;

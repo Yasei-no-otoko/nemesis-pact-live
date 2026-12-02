@@ -22,9 +22,17 @@ typedef struct PactConfig {
     void (*input)(void *user, const char *action, float x, float y);
     void *user;
     void (*log)(void *user, const char *message);
+    bool (*inCombat)(void *user);
+    bool (*isButton)(void *user, float u, float v);
 } PactConfig;
 
 PactPresenter *pact_create(const PactConfig *config);
+bool pact_supports_passthrough(const PactPresenter *presenter);
+bool pact_supports_opaque(const PactPresenter *presenter);
+bool pact_supports_gaze(const PactPresenter *presenter);
+/* Call on the presentation thread. Set useGazeForUi only for UI with
+   explicit user opt-in and a currently granted Android EYE_TRACKING_FINE permission. */
+void pact_set_xr_preferences(PactPresenter *presenter, bool passthrough, bool useGazeForUi);
 /* Run on one owner thread. False signals exit or error. */
 bool pact_frame_vertices(PactPresenter *presenter, const PactVertex *vertices, uint32_t count, uint32_t width,
                          uint32_t height);

@@ -65,6 +65,45 @@ int main() {
     check(!text.vertices.empty() &&
               std::all_of(text.vertices.begin(), text.vertices.end(), [](auto v) { return v.x < 147; }),
           "Japanese text wraps at character boundaries");
+    auto xr = create();
+    // Six-column profiles shipped before room viewing was introduced.
+    std::ofstream(filename) << "1 0 1 1 0 0\n";
+    pact_game_configure(xr.get(), path.c_str(), "ja");
+    pact_game_configure_xr(xr.get(),true,true,true);
+    check(pact_game_wants_room(xr.get()) && !pact_game_wants_ui_gaze(xr.get()), "Default MR and optional gaze");
+    tap(xr.get(),120,675);
+    tap(xr.get(),120,535);
+    check(!pact_game_wants_room(xr.get()),"Room switch");
+    tap(xr.get(),510,535);
+    check(pact_game_take_gaze_request(xr.get()) && !pact_game_take_gaze_request(xr.get()) &&
+          !pact_game_wants_ui_gaze(xr.get()),"Eye opt-in waits for platform permission");
+    pact_game_gaze_permission(xr.get(),false);
+    check(!pact_game_wants_ui_gaze(xr.get()),"Denied permission preserves hand selection");
+    tap(xr.get(),510,535);
+    check(pact_game_take_gaze_request(xr.get()),"Player can request gaze again");
+    pact_game_gaze_permission(xr.get(),true);
+    check(pact_game_wants_ui_gaze(xr.get()),"Permission enables requested gaze");
+    tap(xr.get(),510,535);
+    check(!pact_game_wants_ui_gaze(xr.get()),"Gaze can be switched off");
+    tap(xr.get(),120,708);
+    tap(xr.get(),140,510);
+    pact_game_event(xr.get(),"aim",.13f,.78f);
+    check(!pact_game_in_combat(xr.get()),"Looking at signature cannot sign");
+    tap(xr.get(),170,620);
+    check(pact_game_in_combat(xr.get()) && pact_game_is_button(xr.get(),.91f,.065f) &&
+          !pact_game_is_button(xr.get(),.51f,.5f), "XR combat buttons occupy only their visible targets");
+    pact_game_event(xr.get(),"xr-ui-aim",.91f,.065f);
+    check(pact_game_in_combat(xr.get()),"Looking at Pause does not activate it");
+    pact_game_event(xr.get(),"xr-ui-click",.91f,.065f);
+    check(!pact_game_in_combat(xr.get()),"Confirmed HUD action pauses");
+    auto fixed = create();
+    pact_game_configure(fixed.get(),path.c_str(),"en");
+    pact_game_configure_xr(fixed.get(),true,true,false);
+    check(!pact_game_wants_room(fixed.get()),"Room preference persists on restart");
+    pact_game_configure_xr(fixed.get(),true,false,false);
+    check(pact_game_wants_room(fixed.get()),"Optical-only runtime retains a valid blend");
+    pact_game_configure_xr(fixed.get(),false,true,false);
+    check(!pact_game_wants_room(fixed.get()),"Opaque-only runtime falls back");
     std::filesystem::remove(filename);
     std::filesystem::remove(folder);
     std::cout << "Profile, language, contract, pause, geometry and text checks passed.\n";

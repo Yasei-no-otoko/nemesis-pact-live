@@ -105,7 +105,7 @@ void PactPresenter::initActions() {
         check(xrSuggestInteractionProfileBindings(xr, &b), "suggest Android XR pointer bindings");
     }
     if (handProfile)
-        suggest("ext/hand_interaction_ext", "aim_activate_ext/value", {});
+        suggest("ext/hand_interaction_ext", "pinch_ext/value", {});
     for (size_t i = 0; i < pointerPaths.size(); ++i) {
         XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
         space.action = ray;
@@ -113,25 +113,51 @@ void PactPresenter::initActions() {
         space.poseInActionSpace = identityPose();
         check(xrCreateActionSpace(session, &space, &rays[i]), "create aim space");
     }
-    XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
-    attach.countActionSets = 1;
-    attach.actionSets = &actionSet;
-    check(xrAttachSessionActionSets(session, &attach), "attach pilot action set");
+    gaze.bind(xr, session);
+    check(gaze.attach(session, actionSet), "attach pilot action sets");
+}
+
+void PactPresenter::resetInput() {
+    handControls = {};
+    buttonEdges = {};
+    input("move");
+    input("fire");
+    input("aim", -1, -1);
+    input("xr-left", -1, -1);
+    input("xr-right", -1, -1);
+    input("xr-ui-aim", -1, -1);
 }
 
 void PactPresenter::syncInput(XrTime time) {
-    XrActiveActionSet active{actionSet, XR_NULL_PATH};
-    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
-    sync.countActiveActionSets = 1;
-    sync.activeActionSets = &active;
-    XrResult synced = xrSyncActions(session, &sync);
+    const bool combat = config.inCombat && config.inCombat(config.user);
+    XrResult synced = gaze.sync(session, actionSet, config.isButton != nullptr);
     if (synced == XR_SESSION_NOT_FOCUSED) {
-        input("move");
-        input("fire");
-        dragSource = -1;
+        resetInput();
         return;
     }
     check(synced, "sync pilot inputs");
+    if (pointerProfilesDirty) {
+        const XrPath optical =
+            handProfile ? pathOf(xr, "/interaction_profiles/ext/hand_interaction_ext") : XR_NULL_PATH;
+        for (size_t i = 0; i < pointerPaths.size(); ++i) {
+            XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};
+            check(xrGetCurrentInteractionProfile(session, pointerPaths[i], &profile),
+                  "read pointer interaction profile");
+            if (i < opticalHand.size())
+                opticalHand[i] = optical && optical == profile.interactionProfile;
+            if (profile.interactionProfile) {
+                char name[XR_MAX_PATH_LENGTH]{};
+                uint32_t length{};
+                if (XR_SUCCEEDED(xrPathToString(xr, profile.interactionProfile, sizeof name, &length, name)))
+                    log(std::string("OpenXR ") +
+                        (i == hands::Left    ? "left"
+                         : i == hands::Right ? "right"
+                                             : "mouse") +
+                        " interaction profile " + name);
+            }
+        }
+        pointerProfilesDirty = false;
+    }
     XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
     get.action = stick;
     XrActionStateVector2f velocity{XR_TYPE_ACTION_STATE_VECTOR2F};
@@ -143,10 +169,7 @@ void PactPresenter::syncInput(XrTime time) {
         if (dx * dx + dy * dy < .025f)
             dx = dy = 0;
     }
-    float aimX = -1, aimY = -1;
-    bool firing = false;
-    int heldPointer = -1;
-    float heldX{}, heldY{};
+    hands::Pointers pointers{};
     for (size_t i = 0; i < pointerPaths.size(); ++i) {
         get.subactionPath = pointerPaths[i];
         get.action = select;
@@ -158,45 +181,60 @@ void PactPresenter::syncInput(XrTime time) {
         XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
         if (pose.isActive)
             check(xrLocateSpace(rays[i], local, time, &location), "locate controller aim");
-        constexpr auto valid = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+        auto &p = pointers[i];
+        p.optical = i < opticalHand.size() && opticalHand[i];
+        XrSpaceLocationFlags needed =
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+        // Runtime-predicted hand poses after tracking loss cannot confirm a press.
+        // The simple controller and Puck may supply a valid emulated position.
+        if (p.optical)
+            needed |= XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+        p.tracked = pose.isActive && (location.locationFlags & needed) == needed;
+        p.selectActive = press.isActive;
+        p.down = press.currentState;
+        p.changed = press.changedSinceLastSync;
         float u{}, v{};
-        bool hit = (location.locationFlags & valid) == valid && tabletop::intersect(location.pose, table, u, v);
-        bool held = press.isActive && press.currentState;
-        if (i > 0 && hit && held)
-            firing = true;
-        if (hit) {
-            aimX = u;
-            aimY = v;
-            if (held && press.changedSinceLastSync)
-                input("click", u, v);
-        }
-        // Prefer the left hand for stickless play. A single right pointer or
-        // an Android XR trackpad can use the same hold-and-drag gesture.
-        if (held && hit && heldPointer < 0) {
-            heldPointer = int(i);
-            heldX = u;
-            heldY = v;
+        if (p.tracked && tabletop::intersect(location.pose, table, u, v)) {
+            p.point = {u, v};
+            p.overButton = combat && config.isButton && config.isButton(config.user, u, v);
         }
     }
-    if (velocity.isActive || heldPointer < 0)
-        dragSource = -1;
-    else if (dragSource != heldPointer) {
-        dragSource = heldPointer;
-        dragX = heldX;
-        dragY = heldY;
-    } else {
-        dx = std::clamp(8 * (heldX - dragX), -1.f, 1.f);
-        dy = std::clamp(8 * (heldY - dragY), -1.f, 1.f);
-    }
-    input("aim", aimX, aimY);
-    input("move", dx, dy);
-    input("fire", firing ? 1.f : 0.f);
+    hands::Point eye;
+    float u{}, v{};
+    if (config.isButton && gaze.target(session, local, time, table, u, v) && config.isButton(config.user, u, v))
+        eye = {u, v};
+    const auto out = handControls.update(pointers, combat, velocity.isActive, dx, dy, eye);
+    input("xr-left", pointers[hands::Left].point.x, pointers[hands::Left].point.y);
+    input("xr-right", pointers[hands::Right].point.x, pointers[hands::Right].point.y);
+    input("aim", out.aim.x, out.aim.y);
+    input("xr-ui-aim", out.uiAim.x, out.uiAim.y);
+    input("move", out.moveX, out.moveY);
+    input("fire", out.firedBy >= 0 ? 1.f : 0.f);
+    bool selectedButton =
+        out.clickedBy >= 0 && config.isButton && config.isButton(config.user, out.click.x, out.click.y);
+    if (out.clickedBy >= 0)
+        input(combat ? "xr-ui-click" : "click", out.click.x, out.click.y);
+    auto first = [&](bool &reported, bool happened, const char *message) {
+        if (happened && !reported) {
+            reported = true;
+            log(message);
+        }
+    };
+    first(reportedHandMove,
+          out.movedBy == hands::Left && opticalHand[0] &&
+              (std::abs(out.moveX) > .05f || std::abs(out.moveY) > .05f),
+          "OpenXR left hand pinch moved pilot");
+    first(reportedHandFire, out.firedBy == hands::Right && opticalHand[1], "OpenXR right hand pinch fired");
+    first(reportedHandSelect, selectedButton && out.clickedBy < 2 && opticalHand[out.clickedBy],
+          "OpenXR hand pinch selected UI");
+    first(reportedGazeSelect, selectedButton && out.gazeClick,
+          "OpenXR gaze target confirmed by explicit select");
     get.subactionPath = XR_NULL_PATH;
     for (size_t i = 0; i < actions.size(); ++i) {
         get.action = actions[i];
         XrActionStateBoolean press{XR_TYPE_ACTION_STATE_BOOLEAN};
         check(xrGetActionStateBoolean(session, &get, &press), "read pilot button");
-        if (press.isActive && press.currentState && press.changedSinceLastSync)
+        if (buttonEdges[i].press(press.isActive, press.currentState, press.changedSinceLastSync))
             input(buttons[i]);
     }
 }
