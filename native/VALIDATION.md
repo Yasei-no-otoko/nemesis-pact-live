@@ -7,7 +7,7 @@
 | Windows x64 / Vulkan | Release EXEがRadeon RX 6900 XTを選択して起動。Windows Graphics Captureでタイトル、言語切替、契約確認、署名、戦闘、一時停止の実画面を確認。[戦闘画面](validation/windows-vulkan.png) |
 | Android / Vulkan | API 36・16 KiBページのx86_64エミュレーターに通常版をインストール。SwiftShader Vulkanで英日切替、タッチ署名、戦闘、一時停止、バックグラウンドからの復帰を確認。[日本語画面](validation/android-japanese.png) |
 | Windows / OpenXR | Meta XR SimulatorのQuest 3構成で予測時刻の左右眼姿勢を取得。コンポジターがProjectionレイヤーを受理し、視点別に立体の戦場を表示。キーボード入力で署名・戦闘へ進行。[左眼のテーブルトップ戦闘画面](validation/openxr-tabletop.png) |
-| Android XR | フルスペース用APKを生成。arm64-v8a・x86_64のネイティブライブラリ、Khronosローダー、OpenXR機能宣言、ランタイムの検出設定、APK署名と16 KiB整列を確認。 |
+| Android XR | XREAL AURA実機（Android API 34、arm64、Adreno 831）に配布APKをインストール。端末上のAPKのSHA-256が配布物と一致。非管理フルスペースでOpenXRがフォーカスを取得し、追跡した左右眼へのステレオ投影を受理。[実機ログ](validation/aura-openxr.txt) |
 
 ## 再現可能なチェック
 

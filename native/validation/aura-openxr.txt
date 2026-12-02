@@ -1,0 +1,20 @@
+NEMESIS PACT / Android XR device verification
+Date (JST): 2026-12-02 09:01:09
+Manufacturer: XREAL
+Model: Android XR Puck
+Android API: 34
+ABI: arm64-v8a
+Page size: 4096
+Package: net.nemesispact.nativegame.xr
+Installed base.apk and local XR APK SHA-256: 5391f19a97b3aae4ca7ca1c4dc5dc0680e8317c8b32aac8a34c4b386114b1374
+feature:android.hardware.vulkan.version=4206592
+feature:android.software.xr.api.openxr=65538
+
+12-02 09:00:21.604   353   380 I NemesisPact: OpenXR system: Aura
+12-02 09:00:21.637   353   380 I NemesisPact: OpenXR Vulkan: Adreno (TM) 831
+12-02 09:00:21.718   353   380 I NemesisPact: Submitted stereoscopic tabletop projection (two tracked views)
+12-02 09:00:42.841   353   380 I NemesisPact: OpenXR system: Aura
+12-02 09:00:42.866   353   380 I NemesisPact: OpenXR Vulkan: Adreno (TM) 831
+12-02 09:00:42.977   353   380 I NemesisPact: Submitted stereoscopic tabletop projection (two tracked views)
+12-02 09:00:43.332   353   380 I net.nemesispact.nativegame.xr: OpenXR Session state changed from XR_SESSION_STATE_VISIBLE to XR_SESSION_STATE_FOCUSED
+Foreground activity: PactActivity, full-space-unmanaged
