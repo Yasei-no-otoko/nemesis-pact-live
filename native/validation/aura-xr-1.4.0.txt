@@ -1,0 +1,32 @@
+NEMESIS PACT XR    AURA    2026-12-23 JST
+net.nemesispact.nativegame.xr    1.4.0-xr.4    versionCode 4
+Android 14 / API 34    arm64-v8a    Wireless ADB
+Update from 1.3.0-xr.3    Package and certificate match
+Installed base.apk = NEMESIS-PACT-xr-release-test.apk
+SHA-256  ce74cc52024862ce22852e9cf83eaf9fe0c42e8b3a79899f2c7dc8a6682aee0f
+Trial signing only. The application data directory and first install time were retained.
+
+Android activity manager
+Status: ok
+LaunchState: COLD
+TotalTime: 356 ms
+WaitTime: 363 ms
+
+Selected game log lines in order. Repeated profile announcements omitted.
+OpenXR system: Aura
+OpenXR environment: alpha blend
+OpenXR tabletop raster samples: 4x
+OpenXR Vulkan: Adreno (TM) 831
+Submitted stereoscopic tabletop projection (two tracked views)
+OpenXR left interaction profile /interaction_profiles/ext/hand_interaction_ext
+OpenXR right interaction profile /interaction_profiles/ext/hand_interaction_ext
+OpenXR menu: 180 submitted stereo frames in 2.511 s (71.7 fps)
+OpenXR hand pinch selected UI
+OpenXR right hand pinch fired
+OpenXR combat: 180 submitted stereo frames in 2.501 s (72.0 fps)
+OpenXR left grip position steering anchored
+OpenXR left grip position moved pilot target
+
+After xr_doff and resume, the same game process had a 48000 Hz active output track.
+Frame counts cover focused OpenXR submissions after 15 warm-up frames.
+They do not measure display scanout, audio fidelity, input latency or sustained performance.

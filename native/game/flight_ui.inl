@@ -106,7 +106,7 @@ void PactGame::nav(std::string_view text) {
     draw.rect(55, 711, 1168, 1, lineColor);
     if (!text.empty())
         fit(55, 755, largeText ? 26 : 22, 730, text, brass);
-    auto hint = xr        ? "Point and pinch to confirm."
+    auto hint = xr        ? tr("Point and pinch to confirm.", "盤面を指し、指先をつまんで決定。")
                 : touch() ? tr("Tap to select", "タップで選択")
                 : pad()   ? tr("D-pad    /    A  Select    B  Back", "方向キー    /    A  決定    B  戻る")
                           : tr("Arrows    /    Enter  Select    Esc  Back",
@@ -169,7 +169,8 @@ void PactGame::trials() {
     for (int i = 0; i < 6; ++i) {
         const bool selectedBoss = trialBoss == i;
         const float y = 231 + i * 79;
-        const bool hot = focus == i && !touch();
+        const bool hot = xr ? hoverX >= 56 && hoverX < 540 && hoverY >= y && hoverY < y + 68
+                            : focus == i && !touch();
         int count = 0;
         for (int j = 0; j < 3; ++j)
             count += seals[3 * i + j] > 0;
@@ -357,23 +358,32 @@ void PactGame::settings() {
            draw.lowEffects ? tr("Effects / Reduced", "演出  /  光と残像を軽減")
                            : tr("Effects / Full", "演出  /  標準"),
            Action::Effects);
-    button(626, 429, 597, 69,
-           hints ? tr("Combat tips / On", "戦闘ヒント  /  オン")
-                 : tr("Combat tips / Off", "戦闘ヒント  /  オフ"),
-           Action::Tips);
-#if !defined(_WIN32)
-    button(626, 520, 597, 69,
-           leftHanded ? tr("Move with right hand", "移動操作  /  右手")
-                      : tr("Move with left hand", "移動操作  /  左手"),
-           Action::Hand);
+    if (xr) {
+        // XR uses the left hand for movement and has a dedicated combat HUD.
+        button(626, 429, 597, 69, relativeHand ? "Steering / Hand position" : "Steering / Pinch and drag",
+               Action::Steering);
+    } else {
+        button(626, 429, 597, 69,
+               hints ? tr("Combat tips / On", "戦闘ヒント  /  オン")
+                     : tr("Combat tips / Off", "戦闘ヒント  /  オフ"),
+               Action::Tips);
+    }
+#if defined(_WIN32)
+    constexpr bool thumbControls = false;
 #else
-    button(626, 520, 597, 69, automatic ? "Aim & fire assist / On" : "Aim & fire assist / Off", Action::Aim);
+    const bool thumbControls = !xr;
 #endif
+    if (thumbControls)
+        button(626, 520, 597, 69,
+               leftHanded ? tr("Move with right hand", "移動操作  /  右手")
+                          : tr("Move with left hand", "移動操作  /  左手"),
+               Action::Hand);
+    else
+        button(626, 520, 597, 69, automatic ? "Aim & fire assist / On" : "Aim & fire assist / Off", Action::Aim);
     button(56, 628, 248, 69, "Back", Action::Back, 0, true);
     button(322, 628, 249, 69, draw.japanese ? "English" : "日本語", Action::Language);
-#if !defined(_WIN32)
-    button(626, 628, 597, 69, automatic ? "Aim & fire assist / On" : "Aim & fire assist / Off", Action::Aim);
-#endif
+    if (thumbControls)
+        button(626, 628, 597, 69, automatic ? "Aim & fire assist / On" : "Aim & fire assist / Off", Action::Aim);
     button(473, 19, 354, 62, tr("Sound room", "サウンドルーム"), Action::SoundRoom);
     button(845, 19, 378, 62, tr("Privacy & credits", "プライバシーと制作情報"), Action::Privacy);
     nav(tr("First contact always uses auto-fire.", "初戦では自動で照準と射撃を行います。"));

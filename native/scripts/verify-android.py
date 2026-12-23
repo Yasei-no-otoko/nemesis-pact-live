@@ -16,6 +16,12 @@ PACKAGE = "net.nemesispact.nativegame"
 ABIS = {"arm64-v8a": 183, "x86_64": 62}  # EM_AARCH64, EM_X86_64
 PAGE = 16 * 1024
 ANDROID = "{http://schemas.android.com/apk/res/android}"
+FLAT = (PACKAGE, 10400, "1.4.0", 36)
+XR = (PACKAGE + ".xr", 4, "1.4.0-xr.4", 34)
+XR_PERMISSIONS = sorted(("android.permission.EYE_TRACKING_FINE",
+                         "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM"))
+XR_START = "XR_ACTIVITY_START_MODE_FULL_SPACE_UNMANAGED"
+XR_CATEGORY = "org.khronos.openxr.intent.category.IMMERSIVE_HMD"
 
 
 def require(condition, message):
@@ -56,7 +62,7 @@ def verify_elf(name, data, abi):
     return {"sha256": hashlib.sha256(data).hexdigest(), "minLoadAlignment": min(loads)}
 
 
-def check_activity_bridge(archive, prefix, tools):
+def check_activity_bridge(archive, prefix, tools, xr):
     # A Java and native incremental build may each compile successfully while
     # disagreeing on the names looked up by JNI. Check the packaged binaries.
     source = (Path(__file__).resolve().parents[1] / "android/main.cpp").read_text(encoding="utf-8")
@@ -75,7 +81,15 @@ def check_activity_bridge(archive, prefix, tools):
             hashes[dex.name] = hashlib.sha256(payload).hexdigest()
             if b"Lnet/nemesispact/nativegame/PactActivity;" in payload:
                 dex.write_bytes(payload)
-                dump = run(tools / "dexdump.exe", dex)
+                dump = run(tools / "dexdump.exe", "-d", dex)
+                # The host selects the XR path through this Java constant. Check
+                # the actual compiled method, not only the manifest or filename.
+                if re.search(r"name\s*:\s*'usesOpenXR'", dump):
+                    method = re.search(r"PactActivity\.usesOpenXR:\(\)Z\s+"
+                                       r"[^\n]*const/4 (v\d+), #int ([01])\b[^\n]*\n"
+                                       r"\s*[^\n]*return \1\b", dump)
+                    require(method and int(method[2]) == int(xr),
+                            f"{archive.filename}: unexpected usesOpenXR() bytecode")
                 declared.update(re.findall(r"\(in Lnet/nemesispact/nativegame/PactActivity;\)"
                                            r"\s+name\s*:\s*'([^']+)'\s+type\s*:\s*'([^']+)'", dump))
     require(expected <= declared, f"PactActivity is missing {sorted(expected - declared)}")
@@ -87,14 +101,14 @@ def check_activity_bridge(archive, prefix, tools):
     return sorted(name + descriptor for name, descriptor in expected), hashes
 
 
-def inspect_archive(path, tools):
+def inspect_archive(path, tools, xr=False):
     prefix = "base/" if path.suffix == ".aab" else ""
     libs = {}
     with zipfile.ZipFile(path) as archive:
         require(archive.testzip() is None, f"{path.name}: CRC failure")
         names = set(archive.namelist())
         require(len(names) == len(archive.infolist()), f"{path.name}: duplicate entries")
-        jni, dex_hash = check_activity_bridge(archive, prefix, tools)
+        jni, dex_hash = check_activity_bridge(archive, prefix, tools, xr)
         for notice in ("Barlow-OFL.txt", "BIZUDPGothic-OFL.txt", "InstrumentSerif-OFL.txt",
                        "OpenXR-MIT.txt", "OpenXR-Apache-2.0.txt", "NOTICE.txt"):
             require(prefix + "assets/licenses/" + notice in names, f"{path.name}: missing {notice}")
@@ -107,6 +121,8 @@ def inspect_archive(path, tools):
             libs[key] = verify_elf(name, archive.read(name), abi)
         for abi in ABIS:
             require(f"lib/{abi}/libnemesis_pact.so" in libs, f"{path.name}: missing game for {abi}")
+            if xr:
+                require(f"lib/{abi}/libopenxr_loader.so" in libs, f"{path.name}: no OpenXR loader for {abi}")
             if prefix:
                 symbols = f"BUNDLE-METADATA/com.android.tools.build.debugsymbols/{abi}/libnemesis_pact.so.sym"
                 require(symbols in names and archive.getinfo(symbols).file_size > 0,
@@ -115,7 +131,7 @@ def inspect_archive(path, tools):
             "libraries": libs, "jniMethods": jni, "classesDexSha256": dex_hash}
 
 
-def verify_bundle(path, signed, java, bundletool, tools):
+def verify_bundle(path, signed, java, bundletool, tools, xr=False):
     cli = [java, "-Dfile.encoding=UTF-8", "-jar", bundletool]
     run(*cli, "validate", f"--bundle={path}")
     config = json.loads(run(*cli, "dump", "config", f"--bundle={path}"))
@@ -125,17 +141,31 @@ def verify_bundle(path, signed, java, bundletool, tools):
     manifest = ET.fromstring(run(*cli, "dump", "manifest", f"--bundle={path}", "--module=base"))
     app = manifest.find("application")
     sdk = manifest.find("uses-sdk")
-    require(manifest.get("package") == PACKAGE and manifest.get(ANDROID + "versionName") == "1.4.0"
-            and manifest.get(ANDROID + "versionCode") == "10400", "Incorrect bundle identity")
-    require(sdk.get(ANDROID + "targetSdkVersion") == "36" and sdk.get(ANDROID + "minSdkVersion") == "26",
+    package, code, version, target = XR if xr else FLAT
+    require(manifest.get("package") == package and manifest.get(ANDROID + "versionName") == version
+            and manifest.get(ANDROID + "versionCode") == str(code), "Incorrect bundle identity")
+    require(sdk.get(ANDROID + "targetSdkVersion") == str(target) and sdk.get(ANDROID + "minSdkVersion") == "26",
             "Incorrect bundle SDK levels")
     require(app.get(ANDROID + "icon") and app.get(ANDROID + "debuggable", "false") == "false",
             "Missing launcher icon or debuggable bundle")
     require(app.get(ANDROID + "allowBackup") == "false" and app.get(ANDROID + "dataExtractionRules")
-            and app.get(ANDROID + "enableOnBackInvokedCallback") == "true",
+            and (xr or app.get(ANDROID + "enableOnBackInvokedCallback") == "true"),
             "Local save or Back navigation configuration missing")
-    require(not any(node.tag.startswith("uses-permission") or node.tag == "queries" for node in manifest),
-            "Unexpected permission or package query in phone bundle")
+    permissions = sorted(n.get(ANDROID + "name") for n in manifest if n.tag.startswith("uses-permission"))
+    if xr:
+        features = {n.get(ANDROID + "name"): n.get(ANDROID + "required", "true")
+                    for n in manifest.findall("uses-feature")}
+        properties = {n.get(ANDROID + "name"): n.get(ANDROID + "value") for n in app.findall("property")}
+        activities = [n for n in app.findall("activity") if n.get(ANDROID + "name") == PACKAGE + ".PactActivity"]
+        require(permissions == XR_PERMISSIONS and features.get("android.software.xr.api.openxr") == "true"
+                and features.get("android.hardware.touchscreen") == "false"
+                and properties.get("android.window.PROPERTY_XR_ACTIVITY_START_MODE") == XR_START
+                and len(activities) == 1 and activities[0].get(ANDROID + "exported") == "true"
+                and any(n.get(ANDROID + "name") == XR_CATEGORY
+                        for n in activities[0].findall("intent-filter/category")), "Missing XR launch settings")
+    else:
+        require(not permissions and manifest.find("queries") is None,
+                "Unexpected permission or package query in phone bundle")
     with zipfile.ZipFile(path) as archive:
         has_signature = any(re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", name, re.I)
                             for name in archive.namelist())
@@ -144,14 +174,12 @@ def verify_bundle(path, signed, java, bundletool, tools):
         verification = run(java.with_name("jarsigner.exe"), "-J-Duser.language=en", "-verify", path)
         require("jar verified." in verification and "unsigned entries" not in verification,
                 "AAB signature does not cover the bundle")
-    return {**inspect_archive(path, tools), "bundletoolValidated": True, "pageAlignment": native["alignment"],
-            "signed": signed, "nativeSymbols": sorted(ABIS), "permissions": [], "targetSdk": 36}
+    return {**inspect_archive(path, tools, xr), "bundletoolValidated": True, "pageAlignment": native["alignment"],
+            "signed": signed, "nativeSymbols": sorted(ABIS), "permissions": permissions, "targetSdk": target}
 
 
-def verify_apk(path, mode, java, tools):
-    xr = mode == "xr"
-    package, code, version, target = ((PACKAGE + ".xr", 3, "1.3.0-xr.3", 34) if xr else
-                                      (PACKAGE, 10400, "1.4.0", 36))
+def verify_apk(path, mode, java, tools, xr=False):
+    package, code, version, target = XR if xr else FLAT
     info = run(tools / "aapt2.exe", "dump", "badging", path)
     label = "NEMESIS PACT XR" if xr else "NEMESIS PACT"
     for field in (f"package: name='{package}'", f"versionCode='{code}'", f"versionName='{version}'",
@@ -159,13 +187,14 @@ def verify_apk(path, mode, java, tools):
                   "minSdkVersion:'26'", f"targetSdkVersion:'{target}'",
                   f"launchable-activity: name='{PACKAGE}.PactActivity'", "android.hardware.vulkan.version"):
         require(field in info, f"{path.name}: missing {field}")
-    require(("application-debuggable" in info) == xr, f"{path.name}: unexpected debuggable flag")
+    require(("application-debuggable" in info) == (mode == "debug"), f"{path.name}: unexpected debuggable flag")
     perms = sorted(re.findall(r"uses-permission[^:]*: name='([^']+)'", info))
+    tree = run(tools / "aapt2.exe", "dump", "xmltree", "--file", "AndroidManifest.xml", path)
     if xr:
-        require("android.permission.EYE_TRACKING_FINE" in perms and "android.software.xr.api.openxr" in info,
-                f"{path.name}: lost headset features")
+        require(perms == XR_PERMISSIONS and "android.software.xr.api.openxr" in info and
+                XR_START in info and XR_CATEGORY in tree and "org.khronos.openxr.OpenXRRuntimeService" in tree,
+                f"{path.name}: lost headset features or unexpected permissions")
     else:
-        tree = run(tools / "aapt2.exe", "dump", "xmltree", "--file", "AndroidManifest.xml", path)
         require(not perms and "E: queries" not in tree and "E: uses-permission" not in tree,
                 f"{path.name}: unexpected package queries or permissions")
     run(tools / "zipalign.exe", "-c", "-P", "16", "4", path)
@@ -174,10 +203,31 @@ def verify_apk(path, mode, java, tools):
     if mode == "unsigned":
         require("DOES NOT VERIFY" in signature, f"{path.name}: inconclusive unsigned APK check")
     else:
-        require(("CN=Android Debug" in signature) == (mode in ("test", "xr")),
+        require(("CN=Android Debug" in signature) == (mode in ("test", "debug")),
                 f"{path.name}: wrong signing identity")
-    return {**inspect_archive(path, tools), "zipalign16K": True, "signing": mode,
+    return {**inspect_archive(path, tools, xr), "zipalign16K": True, "signing": mode,
             "permissions": perms, "targetSdk": target}
+
+
+def signer(path, java, tools):
+    output = run(java, "-Duser.language=en", "-jar", tools / "lib/apksigner.jar",
+                 "verify", "--print-certs", path)
+    matches = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", output)
+    require(len(matches) == 1, f"{path.name}: expected a single signer")
+    return matches[0].lower()
+
+
+def check_xr_update(path, previous, java, tools):
+    current = signer(path, java, tools)
+    info = run(tools / "aapt2.exe", "dump", "badging", previous)
+    identity = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", info)
+    require(identity and identity[1] == XR[0] and int(identity[2]) < XR[1],
+            "Expected an older NEMESIS PACT XR APK")
+    require(current == signer(previous, java, tools),
+            "XR development certificate mismatch. Keep the existing app and use its original debug keystore.")
+    return {"previousVersion": identity[3], "previousCode": int(identity[2]),
+            "previousApkSha256": hashlib.sha256(previous.read_bytes()).hexdigest(),
+            "samePackageAndSigner": True, "signerSha256": current}
 
 
 def main():
@@ -185,27 +235,46 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--bundletool", type=Path, required=True)
     parser.add_argument("--signed", action="store_true")
-    parser.add_argument("--xr", action="store_true")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--xr", action="store_true", help="Include the XR debug APK alongside the phone build")
+    selection.add_argument("--xr-only", action="store_true", help="Check the standalone headset bundle and APKs")
+    parser.add_argument("--previous-xr-apk", type=Path, help="Verify package, version order and signer continuity")
     args = parser.parse_args()
+    if args.xr_only and args.signed:
+        parser.error("The XR bundle is for unsigned local testing only")
+    if args.previous_xr_apk and not (args.xr or args.xr_only):
+        parser.error("--previous-xr-apk needs an XR build")
     java = Path(os.environ["JAVA_HOME"]) / "bin/java.exe"
     tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0"
     mode = "signed" if args.signed else "unsigned"
-    bundle = args.directory / f"NEMESIS-PACT-flat-release-{mode}.aab"
-    report = {bundle.name: verify_bundle(bundle, args.signed, java, args.bundletool, tools)}
+    variant = "xr" if args.xr_only else "flat"
+    package, code, version, _ = XR if args.xr_only else FLAT
+    bundle = args.directory / f"NEMESIS-PACT-{variant}-release-{mode}.aab"
+    report = {bundle.name: verify_bundle(bundle, args.signed, java, args.bundletool, tools, args.xr_only)}
     apks = {bundle.with_suffix(".apk"): mode}
     if not args.signed:
-        apks[args.directory / "NEMESIS-PACT-flat.apk"] = "test"
-    if args.xr:
-        apks[args.directory / "NEMESIS-PACT-xr.apk"] = "xr"
+        test = args.directory / ("NEMESIS-PACT-xr-release-test.apk" if args.xr_only else "NEMESIS-PACT-flat.apk")
+        apks[test] = "test"
+    debug = args.directory / "NEMESIS-PACT-xr.apk"
+    if args.xr or args.xr_only:
+        apks[debug] = "debug"
     for path, role in apks.items():
-        report[path.name] = verify_apk(path, role, java, tools)
-        if role != "xr":
+        report[path.name] = verify_apk(path, role, java, tools, args.xr_only or role == "debug")
+        if role != "debug":
             for key in ("libraries", "classesDexSha256"):
                 require(report[path.name][key] == report[bundle.name][key],
                         f"{path.name}: {key} differs from AAB")
-    result = {"versionName": "1.4.0", "versionCode": 10400, "bundletool":
+    result = {"package": package, "versionName": version, "versionCode": code, "bundletool":
               run(java, "-jar", args.bundletool, "version").strip(), "packages": report}
-    (args.directory / f"android-{mode}-verification.json").write_text(
+    if args.xr_only:
+        cert = signer(test, java, tools)
+        require(cert == signer(debug, java, tools), "XR test APKs have different signers")
+        result["signerSha256"] = cert
+        result["openXR"] = {"startMode": XR_START, "category": XR_CATEGORY}
+    if args.previous_xr_apk:
+        result["xrUpdate"] = check_xr_update(debug, args.previous_xr_apk, java, tools)
+    label = "xr" if args.xr_only else mode
+    (args.directory / f"android-{label}-verification.json").write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Verified {len(report)} Android packages. Native ELF, 16 KB, manifests and signing checked.")
 

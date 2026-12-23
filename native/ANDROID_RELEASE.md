@@ -5,7 +5,7 @@ Google Play 向けの通常版は、横画面で遊ぶオフラインゲーム�
 | 項目 | 通常版 `flat` | 動作確認用 `xr` |
 | --- | --- | --- |
 | パッケージ名 | `net.nemesispact.nativegame` | `net.nemesispact.nativegame.xr` |
-| バージョン名 / コード | 1.4.0 / 10400 | 1.3.0-xr.3 / 3 |
+| バージョン名 / コード | 1.4.0 / 10400 | 1.4.0-xr.4 / 4 |
 | 最小 / 対象 API | 26 / 36 | 26 / 34 |
 | 操作 | タッチ、ゲームパッド、キーボード | OpenXR |
 | 権限 | なし | OpenXR と任意の視線入力 |
@@ -26,7 +26,51 @@ Google Play 向けの通常版は、横画面で遊ぶオフラインゲーム�
 - `JAVA_HOME` と `ANDROID_HOME` は各ツールのインストール先、`BUNDLETOOL_JAR` は `bundletool-all-*.jar` のパスです。JDK と JAR は Unity Hub の Android 開発環境からも検出します。JAR は `-BundletoolJar` でも指定できます。
 - `-IncludeXR` は別アプリの XR 試験版を追加します。両版のビルド確認だけに使う場合は `-OutputDirectory .work/native-android/test-distribution` を併用してください。
 
-### 出力
+### Android XR だけをビルドする
+
+[Android XR の盤面と操作](README.md#android-xr-の盤面と操作)を確認するためのローカル試験版です。通常版の APK、AAB、検証記録は更新しません。
+
+```powershell
+.\native\scripts\build-android.ps1 -XrOnly -Offline -Lint
+```
+
+以前の試験版から更新する場合は、実機に入れた元のAPKを `-PreviousXrApk` で指定します。以下は開発時に保存した 1.3.0-xr.3 の場所を使う例です。ファイルが見つからない場合は手元の保管先を指定してください。
+
+```powershell
+.\native\scripts\build-android.ps1 -XrOnly -Offline -Lint `
+    -PreviousXrApk .artifacts/native/Android/NEMESIS-PACT-xr.apk
+```
+
+- `-XrOnly` は、Androidユーザーディレクトリ（既定は `~/.android`）の既存の `debug.keystore` を優先し、なければプロジェクトのローカル試験鍵を使います。`-XrDebugKeystore` は標準の `androiddebugkey` を含む開発用キーストアを明示するときだけ使います。配布鍵の指定や `-SignRelease` との併用はできません。
+- `-PreviousXrApk` の指定時は、旧APKとのパッケージ名と証明書の一致、版番号の増加を調べてから出力します。署名が異なる場合は、アプリを削除せずに元の開発用キーストアを確認してください。
+- `-IncludeXR` は通常版と開発用XR APKをまとめてビルドする従来のオプションです。追加指定のない場合はプロジェクト内の試験鍵を使用します。XRのAABから生成した試験用APKを使う場合には `-XrOnly` を選びます。
+
+| `.artifacts/premium/AndroidXR/` のファイル | 用途 |
+| --- | --- |
+| `NEMESIS-PACT-xr-release-test.apk` | **装着テスト用**。XR版のRelease AABから作成したローカル試験署名のユニバーサルAPK。 |
+| `NEMESIS-PACT-xr.apk` | デバッグ可能な開発用APK。同じパッケージ名を使うため、上のAPKと同時にインストールはできません。 |
+| `NEMESIS-PACT-xr-release-unsigned.aab`、`NEMESIS-PACT-xr-release-unsigned.apk` | 未署名の検査用ビルド。Google Playに提出する通常版は別ファイルです。 |
+| `android-xr-verification.json` | 各ファイルのSHA-256、ABI、権限、OpenXR起動設定、デバッグ版と試験版の署名、指定時には旧版との照合結果。 |
+
+### ヘッドセットでの起動確認
+
+[XREALの開発手順](https://tutorials.xreal.com/docs/aura/developers/getting-started/)に従ってPuckを接続します。複数の端末がある場合は対象のシリアルを確認し、次のように更新します。接続方式が異なっても、同じ端末の同じユーザーを選びます。
+
+```powershell
+adb devices -l
+$serial = Read-Host 'AURAのADBシリアル'
+$package = 'net.nemesispact.nativegame.xr'
+if ((adb -s $serial shell getprop ro.product.device).Trim() -ne 'axrpuck') { throw '対象端末を確認してください' }
+adb -s $serial install -r --user 0 .artifacts/premium/AndroidXR/NEMESIS-PACT-xr-release-test.apk
+if ($LASTEXITCODE) { throw '更新エラー' }
+adb -s $serial shell am start -W --user 0 -n "$package/net.nemesispact.nativegame.PactActivity"
+$gamePid = (adb -s $serial shell pidof $package).Trim()
+adb -s $serial logcat -d --pid=$gamePid -s 'NemesisPact:I' 'AndroidRuntime:E' '*:S'
+```
+
+実機では左右眼の投影に加え、装着して盤面の位置、手の追従、契約試練、パリィ、音声、中断復帰を確認します。視線選択は任意で、ADBから権限は付与しません。[AndroidのOpenXR向け案内](https://developer.android.com/develop/xr/openxr)のとおり、Android XRエミュレーターではOpenXRアプリの動作確認ができません。
+
+### 通常版の出力
 
 既定の保存先は `.artifacts/premium/Android/` です。署名の種類を切り替えた後は、対応する検証記録に載ったファイルとハッシュを確認してください。
 

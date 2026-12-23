@@ -14,8 +14,10 @@ namespace {
 using Game = std::unique_ptr<PactGame, decltype(&pact_game_destroy)>;
 Game create() { return Game(pact_game_create(), pact_game_destroy); }
 void check(bool b, const char *msg) {
-    if (!b)
+    if (!b) {
+        std::cerr << msg << std::endl;
         throw std::runtime_error(msg);
+    }
 }
 bool worldGeometry(PactGame *g) {
     uint32_t n;
@@ -29,8 +31,49 @@ void viewOffer(PactGame *game) {
     for (int i = 0; i < 3; ++i)
         pact_game_update(game, .1f);
 }
+bool hasButton(PactGame *game, const std::string &name) {
+    for (uint32_t i = 0; i < pact_game_button_count(game); ++i) {
+        float x, y, w, h;
+        char label[512];
+        // The sound room appends the current cue to its accessible labels.
+        if (pact_game_button(game, i, &x, &y, &w, &h, label, sizeof(label)) &&
+            (name == label || std::string(label).find(name + "   /   ") == 0))
+            return pact_game_is_button(game, (x + w * .5f) / 1280.f, (y + h * .5f) / 800.f);
+    }
+    return false;
+}
+void xrPremiumMenus() {
+    auto session = create();
+    auto *g = session.get();
+    pact_game_configure(g, nullptr, "en");
+    pact_game_configure_xr(g, true, true, true);
+    viewOffer(g);
+    check(hasButton(g, "Pact trials") && hasButton(g, "Settings"), "XR title exposes trials and settings");
+    tap(g, 440, 65);
+    check(hasButton(g, "Sound room") && hasButton(g, "Steering / Hand position"), "XR settings use hand controls");
+    tap(g, 750, 462);
+    check(!pact_game_uses_relative_hand(g) && hasButton(g, "Steering / Pinch and drag"), "Change XR steering");
+    tap(g, 750, 462);
+    check(pact_game_uses_relative_hand(g), "Restore relative steering");
+    tap(g, 620, 48);
+    check(hasButton(g, "Next track") && hasButton(g, "Play sound"), "XR sound room");
+    tap(g, 644, 570);
+    check(hasButton(g, "Next track   /   Ready the Wings   /   Hangar"), "XR track selection");
+    tap(g, 170, 662);
+    tap(g, 170, 662);
+    check(hasButton(g, "Full campaign"), "Sound room returns through settings to XR title");
+    tap(g, 430, 594);
+    check(hasButton(g, "Choose a pact"), "XR trial boss selection");
+    tap(g, 170, 343);
+    tap(g, 693, 650);
+    check(!pact_game_in_combat(g), "Trial requires explicit confirmation");
+    viewOffer(g);
+    tap(g, 195, 629);
+    check(pact_game_in_combat(g) && hasButton(g, "Pause"), "Signed trial launches on the table");
+}
 } // namespace
 int main() {
+    xrPremiumMenus();
     auto folder =
         std::filesystem::temp_directory_path() /
         ("pact-menu-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

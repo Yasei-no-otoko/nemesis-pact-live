@@ -24,7 +24,7 @@
 | Android 通常版 | `Android/NEMESIS-PACT-flat.apk` はリリースAABから作成したローカル検証署名のAPKです。横画面で遊べます。 |
 | iPhone・iPad | [Xcodeプロジェクトと手順](ios/README.md) からビルドします。iOSのソースZIPを使う際はフォルダー構成を保ってください。 |
 | Windows OpenXR | Windows開発用フォルダーの `Play-OpenXR.cmd` または `NEMESIS-PACT.exe --xr` で起動します。 |
-| Android XR | 別パッケージの `Android/NEMESIS-PACT-xr.apk` を使用します。`-IncludeXR` を付けた場合のみ出力します。 |
+| Android XR | [XR専用ビルド](ANDROID_RELEASE.md#android-xr-だけをビルドする)の `AndroidXR/NEMESIS-PACT-xr-release-test.apk` を使用します。通常版とは別のアプリです。 |
 
 | 操作 | キーボード・マウス | ゲームパッド | タッチ |
 | --- | --- | --- | --- |
@@ -48,7 +48,8 @@ cmake --build .work/native-regression --config Release --parallel 5
 ctest --test-dir .work/native-regression -C Release --output-on-failure
 .\native\scripts\build-windows.ps1 -BuildDirectory .work/native-regression -OutputDirectory .artifacts/premium/Windows
 .\native\scripts\stage-steam.ps1
-.\native\scripts\build-android.ps1 -Lint -IncludeXR
+.\native\scripts\build-android.ps1 -Lint
+.\native\scripts\build-android.ps1 -Lint -XrOnly
 python native/store/check_copy.py
 ```
 
@@ -85,7 +86,9 @@ Windows版とSteam用フォルダーを上記の手順で用意し、Gitで対�
 
 ## Android XR の盤面と操作
 
-XR版 1.3.0-xr.3 は、部屋の中に幅1.05 mのゲーム盤を表示します。起動時の顔の向きを基準に、正面から少し下に盤面を置きます。縁の外には実際の部屋が見え、盤面やボタンには読み取りやすい下地が付きます。対応端末では **操縦方法 → 部屋を表示** で背景を切り替えられます。配置は各セッションのローカル空間を基準にします。
+XR版 1.4.0-xr.4 は、部屋の中に幅1.05 mのゲーム盤を表示します。起動時の顔の向きを基準に、正面から少し下に盤面を置きます。縁の外には実際の部屋が見え、盤面やボタンには読み取りやすい下地が付きます。対応端末では **操縦方法 → 部屋を表示** で背景を切り替えられます。配置は各セッションのローカル空間を基準にします。
+
+タイトルの **契約試練** で好きなボスを選択できます。聖歌隊を試すときは、2番目の「聖歌隊」を指してピンチし、「契約を選ぶ」から契約を決めて「署名して戦闘へ」を押します。タイトル左側のパネル上部にある **設定** からは、移動方式、音量、文字サイズ、演出やサウンドルームを選べます。
 
 | 場面 | AURA での手の操作 |
 | --- | --- |

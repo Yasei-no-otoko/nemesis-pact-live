@@ -993,8 +993,8 @@ struct PactGame {
             if (xr) {
                 console::plate(draw, 22, 20, 578, 756, 33, rgb(82, 104, 107));
                 console::plate(draw, 25, 23, 572, 750, 31, rgb(12, 28, 36));
-                draw.rect(54, 74, 510, 1, lineColor);
-                draw.text(57, 56, 18, "LIVING COVENANT", brass, false, 3.4f);
+                draw.rect(54, 100, 510, 1, lineColor);
+                draw.text(57, 72, 18, "LIVING COVENANT", brass, false, 3.4f);
                 draw.text(53, 210, 126, "NEMESIS", ivory, true, 1);
                 draw.text(53, 322, 126, "PACT", brass, true, 1);
                 if (savedRun)
@@ -1002,9 +1002,11 @@ struct PactGame {
                 else
                     draw.text(57, 416, 29, "Point at the table. Pinch to confirm.", ivory);
                 button(57, 474, 487, 70, "Make first contact", Action::First, 0, !savedRun);
-                button(57, 560, 487, 67, "Full campaign", Action::Campaign);
+                button(57, 560, 248, 67, "Full campaign", Action::Campaign);
+                button(321, 560, 223, 67, tr("Pact trials", "契約試練"), Action::Trials);
                 button(57, 648, 235, 55, "Flight controls", Action::Help);
                 button(309, 648, 235, 55, draw.japanese ? "English" : "日本語", Action::Language);
+                button(363, 35, 181, 55, tr("Settings", "設定"), Action::Settings);
                 if (best)
                     draw.text(59, 754, 20, "Best score  " + num(best), muted);
                 console::plate(draw, 720, 710, 518, 57, 10, rgb(14, 32, 41));
