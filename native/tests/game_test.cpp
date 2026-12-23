@@ -24,6 +24,11 @@ bool worldGeometry(PactGame *g) {
     return std::any_of(vertices, vertices + n, [](const auto &v) { return v.z > 8; });
 }
 void tap(PactGame *game, float x, float y) { pact_game_event(game, "click", x / 1280, y / 800); }
+void viewOffer(PactGame *game) {
+    pact_game_event(game, "audio-lost", 0, 0);
+    for (int i = 0; i < 3; ++i)
+        pact_game_update(game, .1f);
+}
 } // namespace
 int main() {
     auto folder =
@@ -48,6 +53,9 @@ int main() {
     check(!worldGeometry(game.get()), "Selecting terms must not sign them");
     tap(game.get(), 525, 620);
     check(!worldGeometry(game.get()), "Editing clauses must keep combat stopped");
+    tap(game.get(), 164, 706);
+    check(!pact_game_in_combat(game.get()), "Queued click signed an unseen custom offer");
+    viewOffer(game.get());
     tap(game.get(), 164, 706);
     check(worldGeometry(game.get()), "Explicit signature launches the boss fight");
     pact_game_event(game.get(), "suspend", 0, 0);
@@ -92,6 +100,7 @@ int main() {
     tap(xr.get(),140,510);
     pact_game_event(xr.get(),"aim",.13f,.78f);
     check(!pact_game_in_combat(xr.get()),"Looking at signature cannot sign");
+    viewOffer(xr.get());
     tap(xr.get(),170,620);
     check(pact_game_in_combat(xr.get()) && pact_game_is_button(xr.get(),.91f,.065f) &&
           !pact_game_is_button(xr.get(),.51f,.5f), "XR combat buttons occupy only their visible targets");
@@ -109,6 +118,7 @@ int main() {
     pact_game_configure_xr(fixed.get(),false,true,false);
     check(!pact_game_wants_room(fixed.get()),"Opaque-only runtime falls back");
     std::filesystem::remove(filename);
+    std::filesystem::remove(folder / "pilot-v1.bak");
     std::filesystem::remove(folder);
     std::cout << "Profile, language, contract, pause, geometry and text checks passed.\n";
 }

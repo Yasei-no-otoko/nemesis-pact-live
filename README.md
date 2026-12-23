@@ -1,8 +1,12 @@
+# NEMESIS PACT 1.4.0 · Native edition
+
+Make a deal with each boss, then renegotiate once when the fight turns. The [offline edition](native/README.md) includes Windows and Android builds and an Xcode project for iPhone and iPad. It supports English and Japanese. [Controls and first flight](native/store/en/QUICKSTART.md) · [Validation](native/VALIDATION.md) · [Release checklist](native/store/README.md)
+
+The following sections cover the earlier browser edition and its online features.
+
 > EN / 日本語: the title and Settings language selectors switch the entire authored UI. The first visit follows browser language; a manual choice is saved. New players start with Auto Shot and Aim Assist enabled; existing off settings are preserved. [Details and validation](docs/JAPANESE-UI.md).
 
-# NEMESIS PACT v1.3.0 — Living Covenant
-
-The [native C++ / Vulkan edition](native/README.md) runs on Windows and Android. OpenXR on Windows and Android XR presents the arena as a stereoscopic 3D tabletop.
+## NEMESIS PACT v1.3.0 — Living Covenant
 
 Negotiate the rules. Fight your deal.
 

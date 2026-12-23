@@ -1,5 +1,6 @@
 #include "../geometry/geometry.h"
 #include "internal.h"
+#include "../flat_viewport.h"
 #include <limits>
 #include <memory>
 
@@ -119,10 +120,12 @@ void PactPresenter::init() {
     check(vkAllocateCommandBuffers(device, &ai, &commands), "allocate command buffer");
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     check(vkCreateFence(device, &fi, nullptr, &finished), "create GPU fence");
-    if (config.xr)
+    if (config.xr) {
         initSession();
-    else
-        check(vkCreateFence(device, &fi, nullptr, &acquired), "create acquire fence");
+    } else {
+        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        check(vkCreateSemaphore(device, &si, nullptr, &imageAvailable), "create acquire semaphore");
+    }
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(physical, &props);
     log(std::string(config.xr ? "OpenXR Vulkan: " : "Vulkan: ") + props.deviceName);
@@ -147,32 +150,62 @@ void PactPresenter::freeSource() {
     source = VK_NULL_HANDLE;
     sourceMemory = VK_NULL_HANDLE;
     sourceSize = {};
+    sourceLayout = {};
 }
 
 void PactPresenter::initSource(uint32_t width, uint32_t height) {
-    if (width == sourceSize.width && height == sourceSize.height)
+    if (width == sourceLayout.width && height == sourceLayout.height)
         return;
     require(width && height, "Empty drawing surface");
+    const auto quality = pact_flat_quality(physical, width, height, extent.width, extent.height);
+    if (sourceSize.width == quality.width && sourceSize.height == quality.height) {
+        sourceLayout = {width, height};
+        return;
+    }
     freeSource();
+    if (!geometry)
+        geometry = pact_geometry_create(physical, device);
+    require(geometry, "Could not create Vulkan geometry renderer");
     const VkFormat format = isSRGB(outputFormat) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    ii.imageType = VK_IMAGE_TYPE_2D;
-    ii.format = format;
-    ii.extent = {width, height, 1};
-    ii.mipLevels = ii.arrayLayers = 1;
-    ii.samples = VK_SAMPLE_COUNT_1_BIT;
-    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    check(vkCreateImage(device, &ii, nullptr, &source), "create game texture");
-    VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(device, source, &requirements);
-    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    allocation.allocationSize = requirements.size;
-    allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    check(vkAllocateMemory(device, &allocation, nullptr, &sourceMemory), "allocate game texture");
-    check(vkBindImageMemory(device, source, sourceMemory, 0), "bind game texture");
-
-    sourceSize = {width, height};
+    auto prepare = [&](uint32_t w, uint32_t h) {
+        VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ii.imageType = VK_IMAGE_TYPE_2D;
+        ii.format = format;
+        ii.extent = {w, h, 1};
+        ii.mipLevels = ii.arrayLayers = 1;
+        ii.samples = VK_SAMPLE_COUNT_1_BIT;
+        ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        VkImage image{};
+        check(vkCreateImage(device, &ii, nullptr, &image), "create game texture");
+        source = image;
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device, source, &requirements);
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize = requirements.size;
+        allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        VkDeviceMemory memory{};
+        check(vkAllocateMemory(device, &allocation, nullptr, &memory), "allocate game texture");
+        sourceMemory = memory;
+        check(vkBindImageMemory(device, source, sourceMemory, 0), "bind game texture");
+        // Complete all 4x/2x/1x fallback attempts before recording commands.
+        const PactColorTarget target{source, w, h};
+        const auto samples = pact_geometry_prepare_targets(geometry, format, &target, 1, quality.multisample);
+        require(samples != 0, "Could not allocate game render targets");
+        sourceSize = {w, h};
+        sourceLayout = {width, height};
+        log("Flat Vulkan: " + std::to_string(w) + "x" + std::to_string(h) + ", " +
+            std::to_string(samples) + "x MSAA");
+    };
+    try {
+        prepare(quality.width, quality.height);
+    } catch (const std::runtime_error &e) {
+        freeSource();
+        if (width == quality.width && height == quality.height)
+            throw;
+        log(std::string("Retrying at base resolution: ") + e.what());
+        prepare(width, height);
+    }
 }
 
 void PactPresenter::setupFlatChain(uint32_t w, uint32_t h) {
@@ -212,6 +245,7 @@ void PactPresenter::setupFlatChain(uint32_t w, uint32_t h) {
     require(selected.format != VK_FORMAT_UNDEFINED, "No supported 8-bit sRGB window format");
     if (outputFormat != selected.format && source)
         freeSource();
+    sourceLayout = {}; // Reevaluate the raster size when the window changes.
     outputFormat = selected.format;
     VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = surface;
@@ -251,27 +285,25 @@ void PactPresenter::draw(VkImage target, const FrameData &frame) {
     const auto color = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     transition(commands, source, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, color);
-    if (!geometry)
-        geometry = pact_geometry_create(physical, device);
-    require(geometry, "Could not create Vulkan geometry renderer");
     auto format = isSRGB(outputFormat) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-    require(pact_geometry_draw(geometry, commands, source, format, frame.width, frame.height, frame.vertices,
-                               frame.count),
+    require(pact_geometry_draw(geometry, commands, source, format, sourceSize.width, sourceSize.height,
+                               frame.vertices, frame.count),
             "Could not draw game geometry");
     transition(commands, source, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, color, transfer);
     transition(commands, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
                VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, transfer);
-    const double scale =
-        std::min(double(extent.width) / sourceSize.width, double(extent.height) / sourceSize.height);
-    const int w = std::max(1, int(sourceSize.width * scale + .5));
-    const int h = std::max(1, int(sourceSize.height * scale + .5));
-    const int x = (int(extent.width) - w) / 2, y = (int(extent.height) - h) / 2;
+    const auto [x, y, w, h] = pact::fitViewport(int(extent.width), int(extent.height), int(frame.width),
+                                                int(frame.height), config.safeInsets);
     if (w != int(extent.width) || h != int(extent.height)) {
-        VkClearColorValue black{};
-        black.float32[3] = 1;
+        // Extend the same ink used by the Metal surface under camera cutouts
+        // and gesture areas. Only the safe viewport accepts button presses.
+        // vkCmdClearColorImage converts linear RGB on sRGB swapchains.
+        const VkClearColorValue matte = isSRGB(outputFormat)
+                                           ? VkClearColorValue{{.0022f, .008f, .014f, 1.f}}
+                                           : VkClearColorValue{{7.f / 255, 22.f / 255, 31.f / 255, 1.f}};
         VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+        vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &matte, 1, &range);
         transition(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, transfer, transfer);
     }
@@ -288,38 +320,81 @@ void PactPresenter::draw(VkImage target, const FrameData &frame) {
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &commands;
+    // Queue the acquire wait on the GPU. The submit fence below also covers
+    // consumption of this semaphore before we reuse it for the next image.
+    const VkPipelineStageFlags acquireStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    submit.waitSemaphoreCount = 1;
+    submit.pWaitSemaphores = &imageAvailable;
+    submit.pWaitDstStageMask = &acquireStage;
     check(vkQueueSubmit(queue, 1, &submit, finished), "submit game frame");
-    check(vkWaitForFences(device, 1, &finished, VK_TRUE, UINT64_MAX), "wait for game frame");
-    check(vkResetFences(device, 1, &finished), "reset game fence");
+}
+
+namespace {
+struct FlatSurface {
+    using Frame = pact::FlatFrame;
+    PactPresenter &p;
+    uint32_t width, height;
+
+    void rebuild() { p.setupFlatChain(width, height); }
+
+    Frame::Acquire acquire(uint32_t &index, uint64_t timeout) {
+        if (!p.chain)
+            rebuild();
+        if (!p.chain)
+            return Frame::Acquire::Retry;
+        const auto result = vkAcquireNextImageKHR(p.device, p.chain, timeout, p.imageAvailable,
+                                                  VK_NULL_HANDLE, &index);
+        if (result == VK_TIMEOUT || result == VK_NOT_READY)
+            return Frame::Acquire::Retry;
+        if (result == VK_ERROR_OUT_OF_DATE_KHR)
+            return Frame::Acquire::OutOfDate;
+        if (result == VK_SUBOPTIMAL_KHR)
+            return Frame::Acquire::Suboptimal;
+        check(result, "acquire window image");
+        return Frame::Acquire::Ready;
+    }
+
+    void submit(uint32_t index, const FrameData &frame) { p.draw(p.images.at(index), frame); }
+
+    bool drawComplete(uint64_t timeout) {
+        const auto result = vkWaitForFences(p.device, 1, &p.finished, VK_TRUE, timeout);
+        if (result == VK_TIMEOUT)
+            return false;
+        check(result, "wait for game frame");
+        check(vkResetFences(p.device, 1, &p.finished), "reset game fence");
+        return true;
+    }
+
+    Frame::Present present(uint32_t index) {
+        VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        info.swapchainCount = 1;
+        info.pSwapchains = &p.chain;
+        info.pImageIndices = &index;
+        const auto result = vkQueuePresentKHR(p.queue, &info);
+        if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+            return Frame::Present::Rebuild;
+        check(result, "present game frame");
+        return Frame::Present::Done;
+    }
+};
+} // namespace
+
+extern "C" PactFlatStatus pact_prepare_flat(PactPresenter *p, uint32_t width, uint32_t height) {
+    if (!p || p->config.xr || !width || !height)
+        return PACT_FLAT_FAILED;
+    try {
+        FlatSurface surface{*p, width, height};
+        return p->pendingFrame.prepare(surface) ? PACT_FLAT_READY : PACT_FLAT_BUSY;
+    } catch (const std::exception &e) {
+        p->log(e.what());
+        return PACT_FLAT_FAILED;
+    }
 }
 
 bool PactPresenter::flatFrame(const FrameData &frame) {
-    if (!chain)
-        setupFlatChain(frame.width, frame.height);
-    if (!chain)
-        return true;
-    uint32_t index{};
-    VkResult result = vkAcquireNextImageKHR(device, chain, 50'000'000, VK_NULL_HANDLE, acquired, &index);
-    if (result == VK_TIMEOUT || result == VK_NOT_READY)
-        return true;
-    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-        setupFlatChain(frame.width, frame.height);
-        return true;
-    }
-    if (result != VK_SUBOPTIMAL_KHR)
-        check(result, "acquire window image");
-    check(vkWaitForFences(device, 1, &acquired, VK_TRUE, UINT64_MAX), "wait for window image");
-    check(vkResetFences(device, 1, &acquired), "reset acquire fence");
-    draw(images.at(index), frame);
-    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-    present.swapchainCount = 1;
-    present.pSwapchains = &chain;
-    present.pImageIndices = &index;
-    VkResult posted = vkQueuePresentKHR(queue, &present);
-    if (posted == VK_ERROR_OUT_OF_DATE_KHR || posted == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR)
-        setupFlatChain(frame.width, frame.height);
-    else
-        check(posted, "present game frame");
+    FlatSurface output{*this, frame.width, frame.height};
+    if (pendingFrame.prepare(output))
+        pendingFrame.submit(output, frame);
     return true;
 }
 
@@ -354,8 +429,8 @@ PactPresenter::~PactPresenter() {
         freeSource();
         if (chain)
             vkDestroySwapchainKHR(device, chain, nullptr);
-        if (acquired)
-            vkDestroyFence(device, acquired, nullptr);
+        if (imageAvailable)
+            vkDestroySemaphore(device, imageAvailable, nullptr);
         if (finished)
             vkDestroyFence(device, finished, nullptr);
         if (pool)
@@ -394,5 +469,9 @@ extern "C" bool pact_frame_vertices(PactPresenter *p, const PactVertex *vertices
         p->log(e.what());
         return false;
     }
+}
+extern "C" void pact_set_safe_insets(PactPresenter *p, PactInsets insets) {
+    if (p && !p->config.xr)
+        p->config.safeInsets = insets;
 }
 extern "C" void pact_destroy(PactPresenter *p) { delete p; }

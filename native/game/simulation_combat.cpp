@@ -23,6 +23,11 @@ void clearHostiles(std::vector<Bullet> &bullets) {
             b.life = 0;
 }
 } // namespace
+void Simulation::burst(Effect effect, float x, float y) {
+    soundEvents |= unsigned(effect);
+    ++burstSerial;
+    bursts[(burstSerial - 1) % bursts.size()] = {effect, x, y, time, burstSerial};
+}
 void Simulation::spawn(Type type, float x, float y) {
     if (enemies.size() >= 56)
         return;
@@ -34,14 +39,23 @@ void Simulation::spawn(Type type, float x, float y) {
     e.x = x;
     e.y = y;
     e.r = float(radius[int(type)]);
-    float hp = float(type == Type::Boss ? (mode == Mode::FirstContact ? 3600 : sectors[stage].bossHp)
-                                        : baseHp[int(type)]);
+    // Standalone trials have no preceding waves or random equipment. Scale
+    // boss endurance only. All attack scripts and pact modifiers are shared.
+    constexpr int trialHp[] = {13600, 9000, 12200, 10500, 13900, 14100};
+    float hp = float(type != Type::Boss          ? baseHp[int(type)]
+                     : mode == Mode::FirstContact ? 3600
+                     : trial                      ? trialHp[stage]
+                                                  : sectors[stage].bossHp);
+    // Gauntlet skips both waves. Its route applies to the boss itself,
+    // independently of the pact, even when No Witnesses prevents all adds.
+    if (mode == Mode::Gauntlet && type == Type::Boss)
+        hp *= route == "refuge" ? .9f : route == "elite" ? 1.15f : 1.f;
     e.hp = e.maxHp = hp * mods.hp * (difficulty == Difficulty::Veteran ? 1.25f : 1);
     e.fire = 1.1f + random();
     e.rot = random() * tau;
     e.spawn = .8f;
     e.special = (type == Type::Harrier || type == Type::Prism || type == Type::Carrier) ? 3.f : 2.6f;
-    if (type != Type::Boss && route == "elite" && e.id % 5 == 0) {
+    if (mode == Mode::Expedition && type != Type::Boss && route == "elite" && e.id % 5 == 0) {
         e.elite = true;
         e.hp *= 1.4f;
         e.maxHp = e.hp;
@@ -85,14 +99,21 @@ Bullet *Simulation::bullet(float x, float y, float a, float speed, bool hostile)
     bullets.push_back(std::move(b));
     return &bullets.back();
 }
-void Simulation::enemyShot(float x, float y, float a, float speed, int shape) {
+void Simulation::enemyShot(float x, float y, float a, float speed, int shape, float extraOffset) {
     if (ceasefire)
         return;
     if (auto *b = bullet(x, y, a, speed, true))
         b->shape = shape;
-    if (mods.extra && random() < .4f)
-        if (auto *b = bullet(x, y, a + .085f, speed * .96f, true))
+    if (mods.extra && random() < mods.extraChance)
+        if (auto *b = bullet(x, y, a + extraOffset, speed * .96f, true))
             b->shape = shape;
+}
+void Simulation::notaryFan(const Enemy &e, float direction, float speed) {
+    const int half = fanHalfCount(e.phase);
+    // Slow Violence can add a companion round. Keep the last one inside the
+    // outer warning ray without changing the number or order of random draws.
+    for (int i = -half; i <= half; ++i)
+        enemyShot(e.x, e.y, direction + i * fanStep, speed, 0, i == half ? -.085f : .085f);
 }
 void Simulation::ring(const Enemy &e, int n, float speed, float offset, float gap) {
     for (int i = 0; i < n; ++i) {
@@ -130,30 +151,31 @@ float Simulation::novaCost() const {
 void Simulation::hit(Enemy &e, float damage, bool reflected, bool shot) {
     if (e.hp <= 0 || e.spawn > 0)
         return;
-    if (mode == Mode::FirstContact) {
-        if (reflected)
-            reflectedDamage += std::min(e.hp, damage);
-        else if (shot)
-            gunDamage += std::min(e.hp, damage);
-    }
+    if (reflected)
+        reflectedDamage += std::min(e.hp, damage);
+    else if (shot)
+        gunDamage += std::min(e.hp, damage);
     if (shot && !reflected)
         random(); // Original hit spark sampling shares the run RNG.
     e.hp -= damage;
     e.hit = .07f;
     if (e.hp > 0)
         return;
-    soundEvents |= unsigned(Effect::Kill);
+    burst(Effect::Kill, e.x, e.y);
     ++kills;
     combo = std::min(50, combo + 1);
     comboTime = 4;
     const bool boss = e.type == Type::Boss;
     score += int(std::round((boss ? 4500 : 100) * (1 + (combo / 5) * .25f)));
-    energy(boss ? 25 : 3);
+    energy(boss ? 25.f : 3.f);
     if (upgrades[Leech] && kills % 12 == 0)
         heal(1);
-    if (boss)
+    if (boss) {
         ++bossKills;
-    if (mode != Mode::Classic && mode != Mode::Training) {
+        parleyNotice = 0;
+        amendments = 0;
+    }
+    if (!trial && mode != Mode::Classic && mode != Mode::Training) {
         credits += int(std::ceil((boss      ? 30
                                   : e.elite ? 7
                                             : 2) *
@@ -168,19 +190,24 @@ void Simulation::hit(Enemy &e, float damage, bool reflected, bool shot) {
         }
     }
 }
-bool Simulation::hurt() {
+bool Simulation::hurt(const char *cause) {
     if (p.inv > 0 || p.dash > 0 || phase != Phase::Combat || mode == Mode::Training)
         return false;
-    if (!revived && has("second") && p.hp <= mods.damage) {
+    // The glass amendment protects exactly one vulnerable hit. A dash or
+    // invulnerability frame must never silently spend it.
+    const float damage = mods.reprieve ? 1.f : mods.damage;
+    mods.reprieve = false;
+    if (!revived && has("second") && p.hp <= damage) {
         revived = true;
         p.hp = std::min(3.f, p.maxHp);
         p.inv = 2;
         clearHostiles(bullets);
         return true;
     }
-    p.hp = std::max(0.f, p.hp - mods.damage);
-    soundEvents |= unsigned(Effect::Hurt);
-    damageTaken += int(mods.damage);
+    lastDamage = cause;
+    damageTaken += int(std::min(p.hp, damage));
+    p.hp = std::max(0.f, p.hp - damage);
+    burst(Effect::Hurt, p.x, p.y);
     p.inv = 1.35f;
     combo = 0;
     for (auto &b : bullets)
@@ -188,6 +215,7 @@ bool Simulation::hurt() {
             b.life = 0;
     if (p.hp <= 0) {
         soundEvents |= unsigned(Effect::Death);
+        parleyNotice = 0;
         phase = Phase::Dead;
     }
     return true;
@@ -197,8 +225,11 @@ void Simulation::breach() {
         return;
     const float previousScale = mods.hp;
     broken = true;
-    soundEvents |= unsigned(Effect::Breach);
+    burst(Effect::Breach, p.x, p.y);
     ++breaches;
+    autoParley = false;
+    amendments = 0;
+    parleyNotice = 0;
     mods = {};
     mods.enemyRate = 1.25f;
     ceasefire = false;
@@ -210,17 +241,14 @@ void Simulation::breach() {
         e.hp /= previousScale;
         e.maxHp /= previousScale;
         e.stun = 2;
+        e.tell = Tell::None;
         hit(e, e.type == Type::Boss ? e.maxHp * .2f : 100, false, false);
-    }
-    if (mode == Mode::FirstContact) {
-        autoParley = false;
-        amendments = 0;
     }
 }
 void Simulation::nova() {
     if (phase != Phase::Combat || p.energy < novaCost())
         return;
-    soundEvents |= unsigned(Effect::Nova);
+    burst(Effect::Nova, p.x, p.y);
     p.energy -= novaCost();
     p.inv = std::max(p.inv, .85f);
     int count = 0;
@@ -301,9 +329,19 @@ void Simulation::updateEnemy(Enemy &e, float dt) {
         e.fire = 2.8f;
         break;
     case Type::Turret:
-        for (int j = -1; j <= 1; ++j)
-            enemyShot(e.x, e.y, a + j * .19f, 210);
-        e.fire = mode == Mode::Training ? 1.5f : 1.9f;
+        // The range teaches both returnable shapes and the one attack that
+        // needs a dash. All three use the exact live collision and audio paths.
+        if (mode == Mode::Training && e.attackCount%3==2) {
+            lasers.push_back({e.x,e.y,a,1.15f,18.f});
+            soundEvents |= unsigned(Effect::Warning);
+            e.fire = 2.5f;
+        } else {
+            const int gold = mode==Mode::Training && e.attackCount%3==1;
+            for (int j = -1; j <= 1; ++j)
+                enemyShot(e.x, e.y, a + j * .19f, 210, gold);
+            e.fire = mode == Mode::Training ? 2.2f : 1.9f;
+        }
+        if (mode==Mode::Training) e.attackCount=(e.attackCount+1)%3;
         break;
     case Type::Spinner:
         ring(e, 8, 140, e.rot);
@@ -355,15 +393,18 @@ void Simulation::firstContactBoss(Enemy &e, float dt) {
     e.x += (640 + std::sin(e.age * .45f) * 204.8f - e.x) * (1 - std::exp(-1.4f * dt));
     e.y = 235 + std::sin(e.age * .6f) * 24;
     if (e.tell != Tell::None) {
+        // The Notary moves as it winds up. Keep the central warning ray on
+        // the original mark in the arena so a sidestep actually evades it.
+        if (e.tell == Tell::Fan || e.tell == Tell::Laser)
+            e.tellAngle = aim(e.x, e.y, e.tx, e.ty);
         e.tellTime -= dt;
         if (e.tellTime <= 0) {
             if (e.tell == Tell::Fan)
-                for (int i = -3 - phaseIndex; i <= 3 + phaseIndex; i++)
-                    enemyShot(e.x, e.y, e.tellAngle + i * .13f, 195.f + phaseIndex * 12);
+                notaryFan(e, e.tellAngle, 195.f + phaseIndex * 12);
             if (e.tell == Tell::Ring)
                 ring(e, 18 + phaseIndex * 4, 165.f + phaseIndex * 12, e.rot, e.tellAngle);
             if (e.tell == Tell::Laser)
-                lasers.push_back({e.x, e.y, e.tellAngle, .28f, 15.f + phaseIndex * 2});
+                lasers.push_back({e.x, e.y, e.tellAngle, laserArmDelay, firstLaserWidth(phaseIndex)});
             e.tell = Tell::None;
             e.fire = phaseIndex == 2 ? .7f : 1.1f;
         }
@@ -372,8 +413,12 @@ void Simulation::firstContactBoss(Enemy &e, float dt) {
         if (e.fire <= 0) {
             int n = e.attackCount++;
             e.tell = phaseIndex > 0 && n % 4 == 3 ? Tell::Laser : n % 2 ? Tell::Fan : Tell::Ring;
-            e.tellAngle = aim(e.x, e.y, p.x, p.y);
+            e.tx = p.x;
+            e.ty = p.y;
+            e.tellAngle = aim(e.x, e.y, e.tx, e.ty);
             e.tellTime = e.tell == Tell::Laser ? 1.15f : .75f;
+            if (e.tell == Tell::Laser)
+                soundEvents |= unsigned(Effect::Warning);
         }
     }
     e.special -= dt * rate;
@@ -400,6 +445,10 @@ void Simulation::updateBoss(Enemy &e, float dt) {
         e.phase = k;
         e.stun = late ? .8f : 1;
         clearHostiles(bullets);
+        // Unlock at the first change of pattern. Remind at the second if the
+        // amendment is still available. Neither transition opens a modal.
+        if (k > 0 && canParley())
+            parleyNotice = 3.f;
     }
     float tx = 640 + std::sin(e.age * (late ? .32f : .35f)) * (late ? 220 : stage == 2 ? 275 : 225);
     float ty = 235 + std::sin(e.age * (late ? .57f : .52f)) * (late ? 40 : 65);
@@ -458,13 +507,15 @@ void Simulation::updateBoss(Enemy &e, float dt) {
     if (e.special > 0)
         return;
     if (stage == 0) {
-        for (int i = -3 - k; i <= 3 + k; i++)
-            enemyShot(e.x, e.y, a + i * .14f, 235);
-        if (!mods.noAdds && k && enemies.size() < 5)
+        notaryFan(e, a, 235);
+        if ((!mods.noAdds || mods.witness) && k && enemies.size() < 5) {
             spawn(Type::Chaser, e.x + (random() - .5f) * 230, e.y + 80);
+            mods.witness = false;
+        }
         e.special = 2;
     } else {
         int n = late ? (stage == 4 ? 4 : 2) : (stage == 2 ? 3 : 2);
+        soundEvents |= unsigned(Effect::Warning);
         for (int i = 0; i < n; i++) {
             float offset = i - (n - 1) * .5f;
             lasers.push_back({e.x + offset * (late ? 55 : 105), e.y, a + offset * (late ? .24f : .26f),
@@ -473,11 +524,12 @@ void Simulation::updateBoss(Enemy &e, float dt) {
                               : stage == 2 ? 22.f
                                            : 28.f});
         }
-        if (!mods.noAdds && k && enemies.size() < 4) {
+        if ((!mods.noAdds || mods.witness) && k && enemies.size() < 4) {
             if (late)
                 spawn(stage == 4 ? Type::Prism : Type::Harrier, random() > .5f ? 100.f : 1180.f, 290);
             else
                 spawn(stage == 2 ? Type::Spinner : Type::Turret, random() > .5f ? 1135.f : 145.f, 250);
+            mods.witness = false;
         }
         e.special = late ? (stage == 5 ? 3.8f : 4.4f) : (stage == 2 ? 3.4f : 3.2f);
     }
@@ -508,11 +560,10 @@ void Simulation::updateBullets(float dt) {
         if (b.hostile) {
             if (shield.r > 0 && intersects(x0, y0, b.x, b.y, shield.x, shield.y, shield.r)) {
                 b.life = 0;
-                if (mode == Mode::FirstContact)
-                    ++shielded;
+                ++shielded;
                 continue;
             }
-            if (p.parry > 0 && intersects(x0, y0, b.x, b.y, p.x, p.y, 70)) {
+            if (p.parry > 0 && intersects(x0, y0, b.x, b.y, p.x, p.y, parryRadius)) {
                 b.hostile = false;
                 b.reflected = true;
                 b.homing = true;
@@ -525,9 +576,13 @@ void Simulation::updateBullets(float dt) {
                 bool perfect = p.parryAge < .105f;
                 b.damage = (perfect ? 58 : 38) * mods.reflect;
                 b.pierce = 1;
-                soundEvents |= unsigned(Effect::Reflect);
+                burst(perfect ? Effect::Perfect : Effect::Reflect, b.x, b.y);
+                if (perfect) {
+                    ++perfectParries;
+                    perfectFlash = .24f;
+                }
                 ++parries;
-                energy(perfect ? 8 : 4);
+                energy(perfect ? 8.f : 4.f);
                 score += perfect ? 100 : 40;
                 continue;
             }
@@ -538,7 +593,7 @@ void Simulation::updateBullets(float dt) {
                 energy(2);
                 score += 12;
             }
-            if (intersects(x0, y0, b.x, b.y, p.x, p.y, 5 + b.r) && hurt())
+            if (intersects(x0, y0, b.x, b.y, p.x, p.y, pilotRadius + b.r) && hurt("Bullet"))
                 b.life = 0;
         } else {
             for (auto &e : enemies) {
@@ -564,8 +619,12 @@ void Simulation::step(float dt, const Input &input) {
     dt = std::min(dt, 1.f / 30);
     time += dt;
     waveTime += dt;
-    ceasefire = mods.silence && std::fmod(waveTime, 5.f) >= 3.7f;
+    const bool shortTruce = mods.shortTruceFrom > 0 && waveTime >= mods.shortTruceFrom;
+    ceasefire = mods.silence && (shortTruce ? std::fmod(waveTime - mods.shortTruceFrom, 3.f) >= 2.2f
+                                            : std::fmod(waveTime, 5.f) >= 3.7f);
     auto tick = [dt](float &seconds) { seconds = std::max(0.f, seconds - dt); };
+    tick(parleyNotice);
+    tick(perfectFlash);
     tick(p.inv);
     tick(p.fire);
     tick(p.dash);
@@ -605,14 +664,10 @@ void Simulation::step(float dt, const Input &input) {
         if (auto *e = nearest(p.x, p.y))
             p.angle = aim(p.x, p.y, e->x, e->y);
     if (input.dash && p.dashCd <= 0) {
-        float shipScale = mode == Mode::Expedition || mode == Mode::Gauntlet
-                              ? (airframe == Airframe::Bastion  ? 1.2f
-                                 : airframe == Airframe::Wraith ? .75f
-                                                                : 1)
-                              : 1;
         soundEvents |= unsigned(Effect::Dash);
         p.dash = .17f;
-        p.dashCd = .95f * mods.dash * shipScale;
+        const auto kit = mode == Mode::FirstContact ? Airframe::Vanguard : airframe;
+        p.dashCd = airframeDashCooldown(kit) * mods.dash;
         p.inv = std::max(p.inv, .22f);
         p.dashAngle = len > .1f ? std::atan2(my, mx) : p.angle;
         for (auto &e : enemies)
@@ -697,7 +752,7 @@ void Simulation::step(float dt, const Input &input) {
             hit(e, float(90 * upgrades[Razor]), false, false);
         }
         if (distance(e.x, e.y, p.x, p.y) < e.r + 7)
-            hurt();
+            hurt("Collision");
     }
     for (auto &l : lasers) {
         l.time -= dt;
@@ -706,10 +761,25 @@ void Simulation::step(float dt, const Input &input) {
             l.active = true;
             l.time = .36f;
         }
-        if (l.active && l.time > 0 && !ceasefire &&
+        // Running along a beam is unsafe once the invulnerable window ends.
+        // Credit a crossing only once the entire active beam has expired.
+        if (l.time <= 0) {
+            if (mode == Mode::Training && l.drillCrossed && !l.drillHit) {
+                ++trainingDodges;
+                lastDodgeTime = time;
+                soundEvents |= unsigned(Effect::Heal);
+            }
+            continue;
+        }
+        if (ceasefire) continue;
+        const bool drilling = mode == Mode::Training && p.dash > 0 && (l.active || l.time <= .17f);
+        if ((drilling || l.active) &&
             intersects(l.x, l.y, l.x + std::cos(l.angle) * 1600, l.y + std::sin(l.angle) * 1600, p.x, p.y,
-                       l.width * .5f + 5))
-            hurt();
+                       l.width * .5f + pilotRadius)) {
+            if (drilling) l.drillCrossed = true;
+            if (mode == Mode::Training && l.active && p.dash <= 0 && p.inv <= 0) l.drillHit = true;
+            if (l.active) hurt("Laser");
+        }
     }
     removeIf(lasers, [](const Laser &l) { return l.active && l.time <= 0; });
     updateBullets(dt);
@@ -744,11 +814,9 @@ void Simulation::step(float dt, const Input &input) {
         }
     }
     removeIf(pickups, [](const Pickup &item) { return item.life <= 0; });
-    if (mode == Mode::FirstContact) {
-        if (bossKills)
-            completeEncounter();
-        else if (autoParley && time >= 18)
-            requestParley();
-    }
+    if (bossKills && (mode == Mode::FirstContact || trial))
+        completeEncounter();
+    else if (mode == Mode::FirstContact && autoParley && time >= 18)
+        requestParley();
 }
 } // namespace pact

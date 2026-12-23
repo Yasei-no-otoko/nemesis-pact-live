@@ -3,6 +3,7 @@ Build-time tools: fontTools and Shapely >=2.1 (GEOS >=3.10). Runtime has no font
 Sources and licenses: github.com/google/fonts/tree/main/ofl/{barlow,instrumentserif}.
 """
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import sys
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
@@ -66,12 +67,23 @@ def emit_file(name,path,charset=range(32,127)):
         data += ["static constexpr uint32_t jpCodepoints[] = {"]
         data += [",".join(hex(ch) for ch in charset[i:i+12])+"," for i in range(0,len(charset),12)]
         data += ["};"]
-    (Path(__file__).parent / (name+".inc")).write_text("\n".join(data+[""]))
+    # Never expose an incomplete atlas to a concurrent native build.
+    destination = Path(__file__).parent / (name+".inc")
+    content = "\n".join(data+[""])
+    if destination.exists() and destination.read_text(encoding="utf-8") == content:
+        return
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        stream.write(content.encode("utf-8"))
+    try:
+        pending.replace(destination)
+    finally:
+        pending.unlink(missing_ok=True)
 if __name__ == "__main__":
     emit_file("sans",sys.argv[1])
     emit_file("serif",sys.argv[2])
     if len(sys.argv)>3:
         root = Path(__file__).resolve().parent.parent
-        sources = [root/"pact_game.cpp", *root.glob("locale*.cpp"), *root.glob("locale*.inc")]
+        sources = [root/"pact_game.cpp", *root.glob("*.inl"), *root.glob("locale*.cpp"), *root.glob("locale*.inc")]
         chars = sorted({ord(c) for f in sources for c in f.read_text(encoding="utf8") if ord(c)>127})
         emit_file("japanese",sys.argv[3],chars)

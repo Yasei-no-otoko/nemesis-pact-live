@@ -1,37 +1,87 @@
-# NEMESIS PACT ネイティブ版
+# NEMESIS PACT 1.4.0
 
-WindowsとAndroidで遊べる、C++17とVulkanで実装したNEMESIS PACTです。OpenXRモードでは戦場が幅1.05 m、奥行き約66 cmの水平なテーブルになります。自機やボス、弾は盤面の上を飛びます。頭を近づけたり、斜めから覗き込んだりすると、両眼の視差と見え方が変わります。
+**敵の要求を一つ受け入れる代わりに、弾幕のルールを変える弾幕シューティングです。** 「初めての交渉」で公証人と契約し、弾が消える聖域を動かしてみてください。赤・金の弾はパリィで反射できます。レーザーは聖域を貫くので、破線と上昇音を合図にダッシュで抜けます。
 
-## 起動
+[日本語の操作ガイド](store/ja/QUICKSTART.md) · [English quick start](store/en/QUICKSTART.md) · [検証記録](VALIDATION.md) · [ストア原稿と公開前の確認](store/README.md)
 
-| 環境 | 起動方法 |
+## 遊べる内容
+
+- **初めての交渉**　自動照準の一騎打ちです。手動の再交渉は開始8秒後に解禁します。契約を破棄せずに戦い、一度も再交渉を開いていなければ、戦闘開始から約18秒で自動的に開きます。
+- **遠征**　3機体と3難易度から選び、6区画を進みます。毎区画でルートと契約を選択し、通常戦と強化を2回経てボスに挑みます。クレジットで遺物を買うか、耐久を回復するかも自由です。
+- **再交渉**　遠征ではボスの耐久が66%を下回り攻撃が切り替わると、戦闘中に自分で開けます。温存すると32%を下回った段階でも知らせます。比較や取り消しは何度でもできます。条件を変える署名は各ボス1回です。緊急時に契約を破棄するとその効果と再交渉権を失います。
+- **契約試練**　好きなボスと契約で即座に挑めます。破棄せずに勝つと最初に選んだ契約に印を刻みます。再交渉は使えます。全18個の印はそれぞれクリアした最高難易度を記録します。
+- **格納庫**　機体の初期耐久とダッシュの再使用時間を比較できます。ボス連戦、クラシック、被弾で耐久が減らない訓練、遠征デモも選べます。
+- **ボス連戦の進路**　回復できる道ではボス耐久が10％減り、報酬の多い道では15％増えます。増援を封じる契約を結んでも、ボス自身の耐久は変わります。
+- **サウンドルーム**　「設定」から17曲と17種の効果音を試聴できます。各ボス曲では戦闘の3段階と交渉時の編曲を切り替えられます。全体、BGM、効果音を別々に調整できます。
+
+通常版は日英対応で、ゲーム内の広告、課金、アカウント作成はありません。進行と音声を含め端末内で動作します。Web版のオンライン音声交渉など外部サービスを使う機能はこの版に含みません。
+
+## 起動と操作
+
+| 環境 | ローカルで試す方法 |
 | --- | --- |
-| Windows x64 | `Windows/NEMESIS-PACT.exe` を起動。Vulkan対応GPUとドライバーを使用します。 |
-| Windows OpenXR | ヘッドセットのOpenXRランタイムを有効にし、同じフォルダーの `Play-OpenXR.cmd` を起動。コマンドラインでは `NEMESIS-PACT.exe --xr`。 |
-| Android | `Android/NEMESIS-PACT-flat.apk` をインストールし、**NEMESIS PACT** を横画面で起動。 |
-| Android XR | `Android/NEMESIS-PACT-xr.apk` をインストールし、**NEMESIS PACT XR** を起動。OpenXRの非管理フルスペースで開始します。 |
+| Windows x64 | 配布用ZIPを展開して `NEMESIS-PACT.exe` を実行。Vulkan対応GPUが必要です。F11で全画面を切り替えます。タイトルでEscまたはパッドのBを押すと終了確認を開きます。 |
+| Android 通常版 | `Android/NEMESIS-PACT-flat.apk` はリリースAABから作成したローカル検証署名のAPKです。横画面で遊べます。 |
+| iPhone・iPad | [Xcodeプロジェクトと手順](ios/README.md) からビルドします。iOSのソースZIPを使う際はフォルダー構成を保ってください。 |
+| Windows OpenXR | Windows開発用フォルダーの `Play-OpenXR.cmd` または `NEMESIS-PACT.exe --xr` で起動します。 |
+| Android XR | 別パッケージの `Android/NEMESIS-PACT-xr.apk` を使用します。`-IncludeXR` を付けた場合のみ出力します。 |
 
-APKは開発用署名付きです。arm64-v8aとx86_64を同梱し、通常版とXR版は同じ端末に共存できます。USBデバッグでインストールする場合は、接続した端末のシリアル番号を指定してください。
+| 操作 | キーボード・マウス | ゲームパッド | タッチ |
+| --- | --- | --- | --- |
+| 選択と確定 | 方向キーとEnter、クリック | 左スティックまたは方向パッドとA | タップ |
+| 移動 | WASD・方向キー | 左スティック・方向パッド | 初期設定は左側でドラッグ |
+| 手動照準・射撃 | マウスと左ボタン | 右スティック | 移動と反対の手でドラッグ |
+| パリィ・ダッシュ・ノヴァ | Eまたは右クリック・Space・F | A・B・Y | 各技のボタン |
+| 再交渉・契約破棄・一時停止 | R・Q・EscまたはP | X・LB・Start | 各操作のボタン |
+
+戦闘ボタンの位置と案内は入力機器に合わせて切り替わります。タッチの左右、大きな文字、演出の軽減、ヒントは「設定」から変更できます。手動射撃は初戦以外でアシストをオフにすると使えます。
+
+手動の遠征は区切りごとに端末内へ保存します。戦闘中にアプリを終了すると、タイトルからその戦闘の開始時点に戻れます。訓練、試練、デモは進行中の遠征を上書きしません。Windowsでは通常 `%LOCALAPPDATA%\NEMESIS-PACT` を使用し、`--profile "保存先"` で分けられます。同じフォルダーへの同時起動は防止します。モバイルではアプリを削除すると保存内容も失われます。
+
+## ソースからビルド
+
+WindowsはVisual Studio 2022のC++デスクトップツールとCMakeを使用します。AndroidはJDK 17以降、SDK 36、NDK 30.0.16248370、SDK版CMake 3.22.1とbundletoolを使います。最初の構成では固定バージョンの依存関係を取得します。取得済みの場合、Androidに `-Offline` を指定できます。
 
 ```powershell
-adb devices -l
-adb -s SERIAL install -r .artifacts/native/Android/NEMESIS-PACT-xr.apk
-adb -s SERIAL shell am start -n net.nemesispact.nativegame.xr/net.nemesispact.nativegame.PactActivity
+cmake -S native -B .work/native-regression -G "Visual Studio 17 2022" -A x64 -DPACT_BUILD_TESTS=ON
+cmake --build .work/native-regression --config Release --parallel 5
+ctest --test-dir .work/native-regression -C Release --output-on-failure
+.\native\scripts\build-windows.ps1 -BuildDirectory .work/native-regression -OutputDirectory .artifacts/premium/Windows
+.\native\scripts\stage-steam.ps1
+.\native\scripts\build-android.ps1 -Lint -IncludeXR
+python native/store/check_copy.py
 ```
 
-## 遊び方
+出力先はこの手順で `.artifacts/premium` です。Windowsの出力先を省略すると `.artifacts/native/Windows` になります。Steamの展開先は空のローカルフォルダーを指定してください。署名鍵のない通常実行ではAndroidの配布AABは未署名です。販売価格500円は各ストアで確認する予定額です。
 
-最初はタイトルの **敵と交渉する / Make first contact** を選びます。契約の恩恵と代償を読み、署名すると公証人との戦闘が始まります。結界は敵弾を消し、マゼンタのレーザーはダッシュで回避できます。戦闘開始8秒後から一度だけ再交渉できます。18秒まで使わずにいると自動的に交渉が開きます。
+- [Steamのローカル展開](STEAM_RELEASE.md) · [Androidのビルドと署名検査](ANDROID_RELEASE.md) · [iOSのビルドと実機検証](ios/README.md)
+- [画面の自動検査](tests/preview/README.md) · [掲載用画像の再生成](store/ARTWORK.md) · [初見プレイと機種別テスト票](store/PLAYTEST.md)
 
-| 操作 | Windows | Android・XR |
-| --- | --- | --- |
-| 移動 | WASD・矢印 | タッチは画面左側をドラッグ。XRは開いた左手の前後左右の位置、または左スティックで移動。 |
-| 選択・署名 | クリック、または方向キーで項目を選んでEnter | タップ、または盤面上の項目を指して選択。 |
-| 照準・射撃 | 自動照準。キャンペーンで補助を切るとマウスで照準、左ボタンで射撃。 | First Contactは自動。手動時は画面右側またはXRの射撃ポインターで照準・射撃。 |
-| パリィ・ダッシュ・ノヴァ | Eまたは右クリック・Space・F | 盤面下の各ボタン。対応するXRコントローラーでは物理ボタンも使用可能。 |
-| 契約破棄・再交渉・一時停止 | Q・R・Esc | 盤面上の各ボタン。 |
+[共通のゲーム処理](game) は120 Hz固定ステップです。戦艦、機体、セクター、楽譜の元データはリポジトリのWeb版と共通です。生成済みの静的データと[音声ミキサー](audio)を使うため、通常の実行にNode.js、WebView、ブラウザーは不要です。WindowsとAndroidは [Vulkan](geometry) と [表示・OpenXR処理](render)、iOSはMetalとRemoteIOを使用します。
 
-**フルキャンペーン**には6セクターの遠征、6ボスのガントレット、3セクターのクラシック、訓練があります。遠征ではルートと装備を選び、戦利品で遺物の購入や修理ができます。デモ操縦も実際の移動・戦闘・購入操作で進行します。タイトルで日本語と英語を切り替えられます。設定と手動プレイの最高得点は端末に保存します。
+## ローカル確認用の一式
+
+`.artifacts/premium/index.html` を開くと、日英のプレイ映像、WindowsとAndroidの画面、機種別のファイルを選べます。33秒の紹介映像は序盤の見せ場を収録し、49秒の全区画版は最終ボスと結末まで含みます。どちらも自動操縦です。サウンド欄では序曲と全17曲を選んで再生し、17種の戦闘音を重ねて試せます。[映像の生成手順](tests/reel/README.md)と[サウンドトラックの書き出し手順](tests/audio_album/README.md)も用意しています。
+
+プレイヤー向けの6ページの図解ガイドは `Manual/NEMESIS-PACT-Manual-ja.pdf` と `Manual/NEMESIS-PACT-Manual-en.pdf` です。初戦の動き方、レーザーと敵弾の区別、署名、7種類の契約の修正、進行と操作を掲載しています。確認ページ上部で映像の言語を切り替えると、ガイドのダウンロード先も変わります。
+
+PDFを再生成するときは、`Gallery` と `StoreArt` の画像を先に用意します。ビルド時に使用した `Barlow-Medium.ttf`、`BIZUDPGothic-Regular.ttf`、`InstrumentSerif-Regular.ttf` を同じフォルダーに置き、Python用PlaywrightとMicrosoft Edgeのある環境で `python native/scripts/build-guide.py --fonts .work/native-fonts` を実行します。必要に応じて書体のフォルダーを指定し直してください。`--proofs .work/manual` を追加するとページ別に校正用の画像も生成します。ゲーム本体に外部TTFは必要ありません。
+
+確認ページの検査には、Python用PlaywrightとMicrosoft Edgeがある環境で `python native/scripts/test-preview.py` を実行します。展開した確認用ZIPを調べる場合は、引数に `index.html` のあるフォルダーを渡します。画面を保存するには `--screens` の後ろに出力先を指定します。ブラウザーはオフラインで実行し、出力を消音します。
+
+- `Packages/*-Windows.zip` にゲーム本体、日英の操作ガイド、ライセンスを収録しました。日本語・空白を含む保存先を指定し、展開したEXEを標準ドライバーで起動しました。
+- `Packages/*-iOS-source.zip` はXcode向けプロジェクト、共通のゲーム処理、音源と生成済みデータです。配布用アプリはMacで署名して作成します。
+- `Packages/*-native-source.zip` は通常版・XR版の開発用ソースです。過去の実機キャプチャー、署名鍵、作業フォルダーは収録対象外です。
+- `Packages/*-StoreArt.zip` はストア用画像44枚です。各ストアの[キービジュアル・アイコンと日英のゲーム画面](store/ARTWORK.md)を収録しました。最終区画、エンディングと開発用ファイルは含みません。
+- **`Packages/*-ReleaseKit.zip` は関係者向けです。** 開発用ソース、未署名AAB、テスト署名のAPK、審査用メモ、計測結果を含みます。この一式をそのまま一般公開しないでください。展開後の `manifest.sha256` で各ファイルを照合できます。元の出力先にある `Packages/SHA256SUMS.txt` ではZIP単位で照合できます。
+
+Windows版とSteam用フォルダーを上記の手順で用意し、Gitで対象のソースをステージしてから、リポジトリ直下で `python native/scripts/package-premium.py` を実行します。Python 3.10以降で、Gitのインデックスから最初の3種類のZIPを生成します。ソースZIPを展開しただけの場所では、元のGitインデックスは使えません。
+
+`--complete` は記録がそろった検証回の保管用です。追加で画像用と関係者用の2種類のZIPを生成します。通常版Androidの検証結果、`StoreArt`、`Media`、`Gallery`、`GooglePlay`、`Audio`、`Manual` と `QA` の実測ファイルがそろった状態で実行します。検証対象の実行ファイルとAPK・分割APKのハッシュも確認します。新しい版で再度保管する場合は、測り直し、[収録項目](scripts/package-premium.py)をその回に合わせて更新してください。
+
+### セーブの保護
+
+保存先を読み込めない場合は、誤って初期状態を保存しないよう、その起動中は記録の更新・削除を停止します。空き容量やアクセス権を確認し、ゲームを再起動してください。遠征が読み込めず置き換えの確認が出た場合は「戻る」でデータを残せます。書き込みに失敗したときは、元の区切りから再開できるか再確認します。
 
 ## Android XR の盤面と操作
 
@@ -48,30 +98,3 @@ XR版 1.3.0-xr.3 は、部屋の中に幅1.05 mのゲーム盤を表示します
 飛行中に左手を一度つまむと、現在位置を新しい操作の中心にできます。追跡が戻ったときも、その場の手と機体を新しい基準にします。従来の操作は **操縦方法 → 移動 → ピンチドラッグ** から選べます。
 
 Galaxy XRなど視線入力に対応する端末では **操縦方法 → 視線選択** をオンにし、Androidの権限ダイアログで許可してください。メニューはボタンを見ながらどちらかの手でピンチ、戦闘HUDは右手でピンチして決定します。射撃方向は右手で指した位置です。視線入力を切るか追跡が途切れると、手での選択を継続できます。視線選択は起動時にオフで、視線座標を記録しません。[Android XR の権限](https://developer.android.com/develop/xr/permissions)
-
-## 移植範囲
-
-戦闘は120 Hz固定ステップで更新します。契約を確認・編集・署名するUI、キャンペーン、手続き生成音声、当たり判定、敵行動と描画は端末上で動作します。戦艦・機体・セクターの形状と作曲データはWeb版の原本から書き出した静的データを使用します。ネイティブ版のビルドと実行にNode.js・WebView・ブラウザーは不要です。
-
-ネイティブ版の交渉はオフラインの **LOCAL RULES** です。Web版のオンライン音声交渉、生成AIによる提案・難易度調整・デブリーフ、ブラウザー録画はWeb版で利用できます。盤面は全端末で横長に統一し、手続きモデルはVulkanの三角形、深度テスト、頂点カラーで描画します。
-
-## ソースからビルド
-
-プロジェクト直下から次を実行します。WindowsにはVisual Studio 2022のC++デスクトップツールとCMake、AndroidにはJDK 17以降、Android SDK 36、NDK 30.0.16248370、SDK版CMake 3.22.1を使用します。初回はロックされた外部依存関係を取得するためネットワークが必要です。
-
-```powershell
-.\native\scripts\build-windows.ps1
-.\native\scripts\build-android.ps1
-```
-
-出力先は `.artifacts/native/Windows` と `.artifacts/native/Android` です。ゲーム本体は [game](game)、Vulkanパイプラインと座標変換は [geometry](geometry)、スワップチェーン・OpenXRセッション・入力は [render](render) にあります。XRでは初回に取得した頭部の高さと向きから盤面を固定し、各フレームで左右の予測姿勢と非対称視錐台を使い、別々のカラー・深度ターゲットに描画します。
-
-Windowsの回帰テストを実行するには次を使用します。
-
-```powershell
-cmake -S native -B .work/native-tests -G "Visual Studio 17 2022" -A x64 -DPACT_BUILD_TESTS=ON
-cmake --build .work/native-tests --config Release
-ctest --test-dir .work/native-tests -C Release --output-on-failure
-```
-
-[動作検証記録](VALIDATION.md) · [Android XRのOpenXR起動設定](https://developer.android.com/develop/xr/openxr/get-started) · [Khronos OpenXR SDK](https://github.com/KhronosGroup/OpenXR-SDK)

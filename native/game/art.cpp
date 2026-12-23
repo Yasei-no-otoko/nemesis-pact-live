@@ -1,4 +1,7 @@
 #include "art.h"
+#include "arena_crowns.h"
+#include "arena_effects.h"
+#include "arena_scenery.h"
 #include "pact_locale.h"
 #include "table_art.h"
 #include <algorithm>
@@ -96,6 +99,9 @@ float Draw::measure(float size, std::string_view s, bool serif, float tracking) 
 }
 static void paint(Draw &draw, float x, float y, float size, std::string_view s, Color c, bool serif,
                   float tracking) {
+#ifdef PACT_PREVIEW_TRACE
+    PACT_PREVIEW_TRACE(draw, x, y, size, s, serif, tracking);
+#endif
     float scale = size / 1024;
     for (size_t at = 0; at < s.size();) {
         const auto font = lookup(nextChar(s, at), serif);
@@ -114,6 +120,13 @@ void Draw::text(float x, float y, float size, std::string_view s, Color c, bool 
     else
         paint(*this, x, y, size, s, c, serif, tracking);
 }
+static bool prohibitedLineStart(uint32_t cp) {
+    return std::u32string_view(U"。、・！？」』）】％ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々")
+               .find(cp) != std::u32string_view::npos;
+}
+static bool prohibitedLineEnd(uint32_t cp) {
+    return std::u32string_view(U"「『（【").find(cp) != std::u32string_view::npos;
+}
 float Draw::wrap(float x, float y, float width, float size, std::string_view s, Color c) {
     std::string translated;
     if (japanese) {
@@ -121,18 +134,25 @@ float Draw::wrap(float x, float y, float width, float size, std::string_view s, 
         s = translated;
     }
     while (!s.empty()) {
-        size_t end = 0, boundary = 0;
+        size_t end = 0, boundary = 0, sentence = 0;
         float length = 0;
         while (end < s.size()) {
             const size_t before = end;
             uint32_t cp = nextChar(s, end);
             length += size * lookup(cp, false).glyph.advance / 1024;
             if (before && length > width) {
-                end = boundary ? boundary : before;
+                end = sentence ? sentence : boundary ? boundary : before;
                 break;
             }
+            size_t peek = end;
+            if (japanese && (prohibitedLineEnd(cp) ||
+                             (peek < s.size() && prohibitedLineStart(nextChar(s, peek)))))
+                continue;
             if (cp == ' ' || cp > 127)
                 boundary = end;
+            // Prefer whole Japanese clauses when the first line will be at least half full.
+            if (japanese && cp == U'。' && length >= .5f * width)
+                sentence = end;
         }
         paint(*this, x, y, size, s.substr(0, end), c, false, 0);
         y += size * 1.24f;
@@ -217,18 +237,13 @@ static const Mesh &primitive(Shape s) {
                                          mesh(Shape::engraving), mesh(Shape::bezel)};
     return all[static_cast<int>(s)];
 }
-template <size_t N> Model assemble(const Part (&parts)[N], bool ground = false, bool tabletop = false) {
+template <size_t N> Model assemble(const Part (&parts)[N], bool tabletop) {
     Model m;
     for (const auto &p : parts) {
         float ca = std::cos(p.angle), sa = std::sin(p.angle), ct = std::cos(p.tilt), st = std::sin(p.tilt);
         auto pos = [&](Vec v) {
             float x = v.x * p.sx, y = v.y * p.sy, z = v.z * p.sz, yt = y * ct - z * st;
             Vec out{p.x + x * ca - yt * sa, p.y + x * sa + yt * ca, p.z + y * st + z * ct};
-            if (ground) {
-                out.x = std::clamp(out.x, 0.f, 1280.f);
-                out.y = std::clamp(out.y, 0.f, 800.f);
-                out.z = out.z * .29f - 18;
-            }
             return out;
         };
         const auto &shape = primitive(p.shape);
@@ -241,12 +256,7 @@ template <size_t N> Model assemble(const Part (&parts)[N], bool ground = false, 
             if (l < .0001f)
                 continue;
             float light = std::max(0.f, (-.46f * nx - .55f * ny + .69f * nz) / l);
-            auto channel = [&](float v) {
-                float lit = v * (.31f + 1.34f * light + p.emit * .82f);
-                float shine = p.metal * std::pow(light, 8.f) * .19f;
-                return int(255 * std::pow(std::clamp((lit + shine) / (1.f + .42f * lit), 0.f, 1.f), .77f));
-            };
-            Color color = rgb(channel(p.r), channel(p.g), channel(p.b));
+            Color color;
             if (tabletop) {
                 // The satin case and metallic miniatures catch a warm key and a cool
                 // sky reflection. Narrow highlights reveal the bevels on dark alloy.
@@ -259,6 +269,19 @@ template <size_t N> Model assemble(const Part (&parts)[N], bool ground = false, 
                     return int(255 * std::pow(std::clamp(lit / (1.f + .40f * lit), 0.f, 1.f), .58f));
                 };
                 color = rgb(shade(p.r, 1.06f, .86f), shade(p.g, .98f, 1.03f), shade(p.b, .87f, 1.16f));
+            } else {
+                // Small, strongly separated warm and cool reflections keep
+                // the bevels of dark metal readable on a phone.
+                float sky = std::clamp(.58f * nx / l + .56f * ny / l + .58f * nz / l, 0.f, 1.f);
+                float specular = p.metal * std::pow(light, 11.f) * (1 - p.rough * .67f);
+                float rim = p.metal * std::pow(sky, 5.f);
+                float upper = std::clamp(nz / l + .2f, 0.f, 1.f);
+                auto channel = [&](float base, float key, float fill) {
+                    float lit = base * (.09f + .24f * upper + 1.31f * light * key + p.emit * .64f);
+                    lit += specular * .65f * key + rim * .43f * fill;
+                    return int(255 * std::pow(std::clamp(lit / (1 + .34f * lit), 0.f, 1.f), .74f));
+                };
+                color = rgb(channel(p.r, 1.08f, .42f), channel(p.g, 1.f, .92f), channel(p.b, .9f, 1.27f));
             }
             for (Vec v : {a, b, c})
                 m.vertices.push_back({v.x, v.y, v.z, color});
@@ -276,45 +299,169 @@ static void instance(Draw &d, const Model &m, float x, float y, float heading, f
                 auto lit = [paint](int n) { return int(((paint >> n) & 255) * .65f + 255 * .35f); };
                 paint = rgb(lit(0), lit(8), lit(16));
             } else
-                paint = ivory;
+                paint = flat::mix(paint, ivory, d.lowEffects ? .055f : .19f);
         }
         d.vertices.push_back(
             {x + cs * v.x - sn * v.y, y + sn * v.x + cs * v.y, elevation + v.z * scale, paint});
     }
 }
+struct Miniatures {
+    Model bosses[6], ships[3], enemies[8];
+    explicit Miniatures(bool tabletop)
+        : bosses{assemble(boss0, tabletop), assemble(boss1, tabletop), assemble(boss2, tabletop),
+                 assemble(boss3, tabletop), assemble(boss4, tabletop), assemble(boss5, tabletop)},
+          ships{assemble(vanguard, tabletop), assemble(wraith, tabletop), assemble(bastion, tabletop)},
+          enemies{assemble(chaser, tabletop), assemble(turret, tabletop), assemble(spinner, tabletop),
+                  assemble(lancer, tabletop), assemble(warden, tabletop), assemble(harrier, tabletop),
+                  assemble(prism, tabletop),  assemble(carrier, tabletop)} {}
+};
+static const Miniatures &library(bool immersive) {
+    if (immersive) {
+        static const Miniatures models(true);
+        return models;
+    }
+    static const Miniatures models(false);
+    return models;
+}
+
+// UI vertices share one depth. Cache a back-to-front index into each
+// battle model instead of sorting or copying meshes on menu frames.
+template <size_t N> static auto portraitOrder(const Model (&models)[N]) {
+    std::array<std::vector<unsigned>, N> result;
+    for (size_t i = 0; i < N; ++i) {
+        const auto &hull = models[i].vertices;
+        auto &faces = result[i];
+        faces.reserve(hull.size() / 3);
+        for (unsigned j = 0; j < hull.size(); j += 3)
+            faces.push_back(j);
+        auto z = [&](unsigned j) { return hull[j].z + hull[j + 1].z + hull[j + 2].z; };
+        std::stable_sort(faces.begin(), faces.end(), [&](unsigned a, unsigned b) { return z(a) < z(b); });
+    }
+    return result;
+}
+
+void shipPortrait(Draw &draw, pact::Airframe kit, float x, float y, float radius, float clock) {
+    const auto &ships = library(false).ships;
+    if (int(kit) < 0 || int(kit) >= int(std::size(ships)) || !(radius > 0))
+        return;
+    static const auto order = portraitOrder(ships);
+    const auto start = draw.vertices.size();
+    const float t = draw.lowEffects ? 0.f : clock;
+    const Color hue = kit == pact::Airframe::Bastion ? amber : kit == pact::Airframe::Wraith ? flat::jewel[1] : mint;
+    flat::Plane dial{draw, 0};
+    dial.disc({0, 0}, 107, flat::night, 80);
+    dial.halo({0, 0}, 104, 104, flat::alpha(hue, .26f), 56);
+    dial.ring({0, 0}, 103, 1.5f, flat::mix(flat::night, hue, .42f), 96);
+    for (int i = 0; i < 8; ++i) {
+        const float angle = tau * i / 8 + t * .085f;
+        const auto aim = flat::dir(angle);
+        dial.arc({0, 0}, 96, angle + .095f, tau / 8 - .19f, 1.4f, flat::alpha(brass, .52f), 14);
+        dial.lozenge(aim * 100, aim, 6, 3, flat::pearl, hue);
+    }
+    pact::Pilot pilot;
+    pilot.x = 7;
+    pilot.y = -3 + 3 * std::sin(t * 1.4f);
+    pilot.angle = -.48f + .065f * std::sin(t * .8f);
+    constexpr float s = 3.15f;
+    flat::engine(draw, pilot, kit, t, s);
+    const auto &hull = ships[int(kit)].vertices;
+    const auto u = flat::dir(pilot.angle);
+    auto project = [&](const PactVertex &v) {
+        return flat::Point{pilot.x, pilot.y} + (u * v.x + u.normal() * v.y) * s;
+    };
+    for (unsigned j : order[int(kit)]) {
+        const auto a = project(hull[j]), b = project(hull[j + 1]), c = project(hull[j + 2]);
+        if ((b.x - a.x) * (c.y - a.y) > (b.y - a.y) * (c.x - a.x))
+            dial.tri(a, b, c, hull[j].rgba);
+    }
+    flat::airframe(draw, pilot, kit, s);
+    for (size_t i = start; i < draw.vertices.size(); ++i) {
+        auto &v = draw.vertices[i];
+        v.x = x + radius / 107.f * v.x;
+        v.y = y + radius / 107.f * v.y;
+        v.z = PACT_UI_Z;
+    }
+}
+
+void bossPortrait(Draw &draw, int sectorIndex, float x, float y, float radius, float clock) {
+    if (sectorIndex < 0 || sectorIndex >= 6 || !(radius > 0))
+        return;
+    static const auto order = portraitOrder(library(false).bosses);
+    const auto start = draw.vertices.size();
+    const float t = clock * (draw.lowEffects ? .24f : 1.f);
+    const float open = flat::wave(t * 1.62f + sectorIndex);
+    pact::Enemy exhibit;
+    exhibit.type = pact::Type::Boss;
+    exhibit.rot = .24f + t * .29f;
+    exhibit.age = t * 1.55f;
+    exhibit.special = 1.1f * (1 - open);
+    exhibit.fire = .75f * (1 - open);
+
+    // The dial repeats the cut of the boss's central gemstone.
+    const auto light = flat::jewel[sectorIndex];
+    const int teeth = flat::crownFacets[sectorIndex];
+    flat::Plane dial{draw, 0};
+    dial.disc({0, 0}, 123, flat::night, 72);
+    dial.halo({0, 0}, 127, 127, flat::alpha(light, draw.lowEffects ? .17f : .27f + .11f * open), 48);
+    dial.ring({0, 0}, 123, 1.4f, flat::mix(flat::night, light, .54f), 96);
+    for (int i = 0; i < teeth; ++i) {
+        float a = tau * i / teeth - t * .12f;
+        const auto v = flat::dir(a);
+        dial.arc({0, 0}, 117, a + .08f, tau / teeth - .16f, 1.4f, flat::alpha(brass, .59f), 18);
+        dial.lozenge(v * 120, v, 7, 3.7f, flat::pearl, light);
+        dial.taper(v * 101, v * 113, 1, 2.2f, flat::alpha(light, 0), light);
+    }
+    if (sectorIndex == 3) {
+        // Wake fans out perpendicular to the Leviathan's dorsal plates.
+        for (int i = 0; i < 3; ++i) {
+            float f = flat::fract(i / 3.f + (draw.lowEffects ? 0 : t * .29f));
+            float arc = 1.48f - f * .66f;
+            for (float side : {-1.f, 1.f}) {
+                float a = exhibit.rot + side * tau / 4 - arc * .5f;
+                dial.arc({0, 0}, 42 + f * 66, a, arc, 1.6f, flat::alpha(light, (1 - f) * .52f), 16);
+            }
+        }
+    }
+    const auto &hull = library(false).bosses[sectorIndex].vertices;
+    const auto heading = flat::dir(exhibit.rot);
+    const auto pitch = flat::dir(.13f + .09f * std::sin(.88f * t));
+    auto project = [&](const PactVertex &v) {
+        auto point = heading * v.x + heading.normal() * v.y;
+        point.y = pitch.x * point.y - pitch.y * (v.z - 22);
+        return point;
+    };
+    const float gleam = 123 * std::sin(t * .86f + .44f);
+    for (unsigned face : order[sectorIndex]) {
+        auto a = project(hull[face]), b = project(hull[face + 1]), c = project(hull[face + 2]);
+        if ((b.x - a.x) * (c.y - a.y) <= (b.y - a.y) * (c.x - a.x))
+            continue;
+        Color paint = hull[face].rgba;
+        if (!draw.lowEffects) {
+            auto m = (a + b + c) * (1.f / 3);
+            float f = std::max(0.f, 1.f - std::abs(.88f * m.x + .48f * m.y - gleam) / 21);
+            if (f > 0)
+                paint = flat::mix(paint, flat::pearl, .28f * f * f);
+        }
+        dial.tri(a, b, c, paint);
+    }
+    flat::Crown crown{draw, exhibit, sectorIndex, t, 1, false};
+    crown.p.z = 0;
+    crown.drawCrown(open);
+    const auto scale = radius / 128.f;
+    for (size_t i = start; i < draw.vertices.size(); ++i) {
+        auto &v = draw.vertices[i];
+        v.x = x + scale * v.x;
+        v.y = y + scale * v.y;
+        v.z = PACT_UI_Z;
+    }
+}
+
 void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr) {
     int stage = w ? std::clamp(w->stage, 0, 5) : 0;
     if (xr) {
         table::chassis(d, stage, w, t);
-    } else {
-        static const Model maps[] = {assemble(floor0, true),     assemble(floor1, true),
-                                     assemble(floor2, true),     assemble(floor3, true),
-                                     assemble(floor4, true),     assemble(floor5, true),
-                                     assemble(titleFloor, true), assemble(contactFloor, true)};
-        const auto &floor = maps[w ? (w->mode == pact::Mode::FirstContact ? 7 : stage) : 6].vertices;
-        d.vertices.insert(d.vertices.end(), floor.begin(), floor.end());
-    }
-    struct Miniatures {
-        Model bosses[6], ships[3], enemies[8];
-        explicit Miniatures(bool tabletop)
-            : bosses{assemble(boss0, false, tabletop), assemble(boss1, false, tabletop),
-                     assemble(boss2, false, tabletop), assemble(boss3, false, tabletop),
-                     assemble(boss4, false, tabletop), assemble(boss5, false, tabletop)},
-              ships{assemble(vanguard, false, tabletop), assemble(wraith, false, tabletop),
-                    assemble(bastion, false, tabletop)},
-              enemies{assemble(chaser, false, tabletop),  assemble(turret, false, tabletop),
-                      assemble(spinner, false, tabletop), assemble(lancer, false, tabletop),
-                      assemble(warden, false, tabletop),  assemble(harrier, false, tabletop),
-                      assemble(prism, false, tabletop),   assemble(carrier, false, tabletop)} {}
-    };
-    auto library = [](bool immersive) -> const Miniatures & {
-        if (immersive) {
-            static const Miniatures models(true);
-            return models;
-        }
-        static const Miniatures models(false);
-        return models;
-    };
+    } else
+        flat::environment(d, stage, !w, t);
     const auto &models = library(xr);
     const auto &bosses = models.bosses;
     const auto &ships = models.ships;
@@ -330,37 +477,73 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool
             seal.rot = t * .12f;
             table::bossCrown(d, seal, 0, t, 2.03f);
             table::contactShadow(d, 926, 650, 36);
+            instance(d, bosses[0], 933, 358, t * .12f, 2.03f, 3);
+            instance(d, ships[0], 926, 650, -1.48f + .06f * std::sin(t * .52f), 1.45f, 10);
+        } else {
+            pact::Enemy seal;
+            seal.x = flat::titleCenter.x;
+            seal.y = flat::titleCenter.y;
+            seal.rot = .22f + t * (d.lowEffects ? .035f : .093f);
+            flat::Crown crown{d, seal, 0, t, 1.89f, true};
+            crown.backing();
+            instance(d, bosses[0], seal.x, seal.y + 5, seal.rot, 1.89f, 3);
+            crown.drawCrown();
+            pact::Pilot scout;
+            scout.x = seal.x;
+            scout.y = 656 + (d.lowEffects ? 0 : 3.f * std::sin(t * 1.35f));
+            constexpr float scale = 1.55f;
+            flat::engine(d, scout, kit, t, scale);
+            instance(d, ships[int(kit)], scout.x, scout.y + 12.f, scout.angle, scale, 128.f);
+            flat::airframe(d, scout, kit, scale);
         }
-        instance(d, bosses[0], 933, 358, t * .12f, 2.03f, 3);
-        instance(d, ships[0], 926, 650, -1.48f + .06f * std::sin(t * .52f), 1.45f, 10);
         return;
     }
     const auto zone = w->zone();
     if (zone.r > 0) {
         if (xr)
             table::sanctuary(d, zone, t, std::hypot(w->p.x - zone.x, w->p.y - zone.y) < zone.r);
-        else {
-            d.disc(zone.x, zone.y, zone.r, rgb(85, 174, 140, 62), 1, 64);
-            d.ring(zone.x, zone.y, zone.r, 3, mint, 2);
-        }
+        else
+            flat::sanctuary(d, zone, std::hypot(w->p.x - zone.x, w->p.y - zone.y) < zone.r, t);
     }
+    // Piercing rounds can cluster around their target. Put them behind
+    // enemy hulls and warning lanes. Returned fire stays in the foreground.
+    if (!xr)
+        for (const auto &b : w->bullets)
+            if (b.life > 0 && !b.hostile && !b.reflected)
+                flat::projectile(d, b, w->ceasefire);
     for (const auto &p : w->pickups) {
-        d.disc(p.x, p.y, 6, brass, 14, 4);
-        d.ring(p.x, p.y, 10, 1.5f, amber, 15, 4);
+        if (xr) {
+            d.disc(p.x, p.y, 6, brass, 14, 4);
+            d.ring(p.x, p.y, 10, 1.5f, amber, 15, 4);
+        } else {
+            // Contract salvage has a hollow hexagonal rim, distinct from enemy shots.
+            flat::Plane loot{d, 3};
+            loot.disc({p.x, p.y}, 10, ink, 6);
+            loot.ring({p.x, p.y}, 10, 2, brass, 6);
+            loot.line({p.x - 4, p.y}, {p.x + 4, p.y}, 2, ivory);
+            loot.line({p.x, p.y - 4}, {p.x, p.y + 4}, 2, ivory);
+        }
     }
     for (const auto &e : w->enemies) {
         if (e.hp <= 0)
             continue;
         if (e.spawn > 0) {
-            d.ring(e.x, e.y, e.r + e.spawn * 25, 2, red, 2);
+            if (xr)
+                d.ring(e.x, e.y, e.r + e.spawn * 25, 2, red, 2);
+            else
+                flat::arrival(d, e);
             continue;
         }
         const bool boss = e.type == pact::Type::Boss;
         float a = e.type == pact::Type::Chaser ? std::atan2(w->p.y - e.y, w->p.x - e.x) : e.rot;
+        if (!xr && e.type == pact::Type::Lancer)
+            a = e.charge > 0 ? std::atan2(e.vy, e.vx) : e.locked ? std::atan2(e.ty - e.y, e.tx - e.x) : a;
         if (xr) {
             table::contactShadow(d, e.x, e.y, boss ? e.r * 1.36f : e.r);
             if (boss)
                 table::bossCrown(d, e, stage, t);
+        } else if (boss) {
+            flat::Crown{d, e, stage, t, 1, false}.backing();
         }
         instance(d, boss ? bosses[stage] : enemies[int(e.type)], e.x, e.y, a, 1, 7, e.hit > .048f, xr);
         if (e.elite)
@@ -369,16 +552,23 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool
             table::telegraph(d, e, t);
             continue;
         }
-        if (e.tell == pact::Tell::Ring)
-            d.ring(e.x, e.y, 90 + std::sin(t * 7) * 6, 2, amber, 25);
-        if (e.tell == pact::Tell::Fan || e.tell == pact::Tell::Laser) {
-            int n = e.tell == pact::Tell::Fan ? 1 : 0;
-            for (int i = -n; i <= n; ++i) {
-                float ang = e.tellAngle + i * .42f;
-                float len = n ? 260.f : 1440.f;
-                d.line(e.x, e.y, e.x + len * std::cos(ang), e.y + len * std::sin(ang), 1.6f,
-                       n ? amber : rgb(231, 121, 194), 23);
-            }
+        // In the expedition the Notary tracks the pilot until it fires.
+        // Preview its live aim without locking or changing the actual target.
+        if (boss && stage == 0 && w->mode != pact::Mode::FirstContact && !w->ceasefire && e.special < .5f &&
+            e.stun <= 0) {
+            auto cue = e;
+            cue.tell = pact::Tell::Fan;
+            cue.tellAngle = std::atan2(w->p.y - e.y, w->p.x - e.x);
+            cue.tellTime = e.special;
+            flat::Crown{d, cue, stage, t, 1, false}.drawCrown();
+            flat::tell(d, cue, t);
+        } else {
+            if (boss)
+                flat::Crown{d, e, stage, t, 1, false}.drawCrown();
+            else
+                flat::minionLight(d, e, a);
+            if (!w->ceasefire)
+                flat::tell(d, e, t);
         }
     }
     for (const auto &l : w->lasers) {
@@ -386,11 +576,7 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool
             table::laser(d, l, t);
             continue;
         }
-        float ex = l.x + 1530 * std::cos(l.angle), ey = l.y + 1530 * std::sin(l.angle);
-        d.line(l.x, l.y, ex, ey, l.active ? l.width : 2, l.active ? rgb(255, 106, 193) : rgb(191, 116, 166),
-               27);
-        if (l.active)
-            d.line(l.x, l.y, ex, ey, l.width * .25f, ivory, 28);
+        flat::laser(d, l, w->ceasefire, t);
     }
     const auto &p = w->p;
     std::array<pact::Companion, 5> support;
@@ -407,23 +593,22 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool
     if (xr) {
         table::contactShadow(d, p.x, p.y, 24);
         table::pilotDrive(d, p, t);
+        instance(d, ships[int(kit)], p.x, p.y, p.angle, 1, 10);
+        d.disc(p.x, p.y, pact::pilotRadius, ivory, 48);
+    } else {
+        flat::bursts(d, *w);
+        flat::engine(d, p, kit, t);
+        instance(d, ships[int(kit)], p.x, p.y + 11.5f, p.angle, 1, 130);
+        flat::airframe(d, p, kit);
+        flat::pilotMarker(d, p, w->perfectFlash, t);
     }
-    instance(d, ships[int(kit)], p.x, p.y, p.angle, 1, 10, !xr && p.inv > 0 && std::sin(t * 30) > .5f);
-    d.disc(p.x, p.y, 3.5f, ivory, 48);
-    if (!xr && p.parry > 0)
-        d.ring(p.x, p.y, 78, 3.5f, mint, 30);
-    if (!xr && p.dash > 0)
-        d.ring(p.x, p.y, 24, 3, mint, 30);
     for (const auto &b : w->bullets) {
-        if (xr) {
-            table::projectile(d, b);
+        if (b.life <= 0)
             continue;
-        }
-        auto c = b.reflected ? mint : b.hostile ? (b.shape ? amber : red) : rgb(143, 218, 239);
-        if (!b.hostile)
-            d.line(b.x - b.vx * .012f, b.y - b.vy * .012f, b.x, b.y, b.r * 1.4f, c, 34);
-        d.disc(b.x, b.y, b.r, c, 35, 10);
-        d.disc(b.x, b.y, b.r * .43f, ivory, 36, 8);
+        if (xr)
+            table::projectile(d, b);
+        else if (b.hostile || b.reflected)
+            flat::projectile(d, b, w->ceasefire);
     }
 }
 } // namespace art

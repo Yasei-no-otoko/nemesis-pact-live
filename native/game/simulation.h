@@ -11,6 +11,10 @@ namespace pact {
 
 inline constexpr float arenaWidth = 1280, arenaHeight = 800;
 inline constexpr float pilotMinX = 36, pilotMaxX = 1244, pilotMinY = 112, pilotMaxY = 695;
+inline constexpr float parryRadius = 70.f, pilotRadius = 5.f, fanStep = .13f;
+inline constexpr float laserArmDelay = .28f;
+inline constexpr float firstLaserWidth(int phase) { return 15.f + phase * 2; }
+inline constexpr int fanHalfCount(int phase) { return 3 + phase; }
 enum class Mode { FirstContact, Expedition, Gauntlet, Classic, Training };
 enum class Phase { Route, Pact, Combat, Upgrade, Parley, Won, Dead };
 enum class Type { Chaser, Turret, Spinner, Lancer, Warden, Harrier, Prism, Carrier, Boss };
@@ -18,6 +22,15 @@ enum class Tell { None, Ring, Fan, Laser };
 enum class Difficulty { Assist, Standard, Veteran };
 enum class Airframe { Vanguard, Wraith, Bastion };
 enum class Director { Balanced, Pursuit, Crossfire };
+
+// Base stats shown in the hangar, before relics and pacts alter a run.
+inline constexpr int startingHull(Difficulty level, Airframe kit) {
+    return (level == Difficulty::Assist ? 10 : 7) +
+           (kit == Airframe::Bastion ? 2 : kit == Airframe::Wraith ? -2 : 0);
+}
+inline constexpr float airframeDashCooldown(Airframe kit) {
+    return .95f * (kit == Airframe::Bastion ? 1.2f : kit == Airframe::Wraith ? .75f : 1.f);
+}
 
 struct Card {
     std::string id, title, benefit, price;
@@ -51,6 +64,7 @@ struct Bullet {
 struct Laser {
     float x, y, angle, time, width;
     bool active = false;
+    bool drillCrossed = false, drillHit = false;
 };
 struct Pickup {
     float x, y, life;
@@ -62,6 +76,12 @@ struct Companion {
 };
 struct Zone {
     float x = 0, y = 0, r = 0;
+};
+// Transient graphics cues are separate from gameplay RNG and persisted run state.
+struct Burst {
+    Effect effect{};
+    float x{}, y{}, time{};
+    unsigned serial{};
 };
 struct Input {
     float mx = 0, my = 0, aimX = 640, aimY = 0;
@@ -83,12 +103,20 @@ class Simulation {
                Difficulty difficulty = Difficulty::Standard, Airframe airframe = Airframe::Vanguard);
     Mode mode;
     Phase phase = Phase::Pact;
-    std::string seed, pactName;
+    std::string seed, pactName, pactId, lastDamage;
     Pilot p;
     unsigned soundEvents = 0;
+    std::array<Burst, 32> bursts{};
+    unsigned burstSerial = 0;
     int stage = 0, wave = 0, score = 0, kills = 0, bossKills = 0, breaches = 0, parries = 0, grazes = 0;
-    int credits = 0, revision = 0, amendments = 1, shielded = 0, encounters = 0, damageTaken = 0;
+    int credits = 0, revision = 0, amendments = 0, shielded = 0, encounters = 0, damageTaken = 0;
+    int perfectParries = 0;
+    // Training is endless. Count real intersections, independent of invulnerability.
+    int trainingDodges = 0;
+    float lastDodgeTime = -10;
+    bool drillComplete() const { return mode==Mode::Training && parries>=3 && trainingDodges>0; }
     float time = 0, waveTime = 0, reflectedDamage = 0, gunDamage = 0;
+    float parleyNotice = 0, perfectFlash = 0;
     bool broken = false, ceasefire = false;
     std::vector<Enemy> enemies;
     std::vector<Bullet> bullets;
@@ -96,20 +124,37 @@ class Simulation {
     std::vector<Pickup> pickups;
     std::vector<Card> choices, shop;
     Covenant covenant;
+    // A trial starts at a single Expedition boss. Its record always belongs
+    // to the original signed card, including after an amendment or breach.
+    bool prepareTrial(int sectorIndex);
+    bool isTrial() const { return trial; }
+    int trialSlot() const { return signedTrialSlot; }
     // For Route/Pact/Upgrade/Parley, the caller previews choices and confirms one.
+    bool canChoose(int index) const;
     bool choose(int index);
+    Covenant previewCovenant(int index) const;
+    bool canSignCovenant(const Covenant &spec) const;
     bool signCovenant(const Covenant &spec);
+    bool canParley() const;
     bool requestParley();
     bool cancelParley();
     bool purchase(int shopIndex);
     bool repair();
     bool setDirector(Director director);
+    Difficulty currentDifficulty() const { return difficulty; }
+    Airframe currentAirframe() const { return airframe; }
+    Director currentDirector() const { return director; }
     float novaCost() const;
     Zone zone() const;
     int companions(std::array<Companion, 5> &output) const;
     void step(float dt, const Input &input = {});
 
   private:
+    friend struct CheckpointCodec;
+    static const Card *checkpointCard(const std::string &id, bool relic);
+    static int upgradeLimit(int index);
+    bool relicFits(const std::string &id) const;
+    void refreshCappedOffer();
     enum Upgrade {
         Scatter,
         Rapid,
@@ -129,6 +174,9 @@ class Simulation {
     struct Mods {
         float speed = 1, hp = 1, damage = 1, gun = 1, reflect = 1, dash = 1, bossRate = 1, enemyRate = 1;
         bool extra = false, silence = false, sanctuary = false, noAdds = false;
+        // Optional boss amendments expire with this sector or immediately on a breach.
+        float extraChance = .4f, sanctuaryX = 640, shortTruceFrom = 0;
+        bool reprieve = false, witness = false;
     } mods;
     struct Arrival {
         float at;
@@ -142,6 +190,8 @@ class Simulation {
     Difficulty difficulty;
     Airframe airframe;
     Director director = Director::Balanced;
+    bool trial = false;
+    int signedTrialSlot = -1;
     std::array<int, UpgradeCount> upgrades{};
     std::vector<std::string> relics;
     std::string route;
@@ -152,6 +202,9 @@ class Simulation {
     std::vector<Arrival> plan;
     std::size_t planIndex = 0;
     std::deque<History> history;
+    bool applyPact(const std::string &id, bool breached = false);
+    bool canAmend() const;
+    void signExpeditionAmendment(int index);
     void offerRoutes();
     void offerPacts();
     void offerUpgrades();
@@ -165,11 +218,13 @@ class Simulation {
     void updateBullets(float);
     Enemy *nearest(float, float);
     Bullet *bullet(float, float, float, float, bool);
-    void enemyShot(float, float, float, float, int shape = 0);
+    void enemyShot(float, float, float, float, int shape = 0, float extraOffset = .085f);
+    void notaryFan(const Enemy &, float direction, float speed);
     void ring(const Enemy &, int, float, float, float gap = 100);
     void shoot(float, float, float, float scale = 1, bool ghost = false);
     void hit(Enemy &, float, bool reflected = false, bool shot = true);
-    bool hurt();
+    bool hurt(const char *cause);
+    void burst(Effect effect, float x, float y);
     void energy(float);
     void heal(float);
     void breach();

@@ -1,3 +1,11 @@
+# NEMESIS PACT 1.4.0　ネイティブ版
+
+敵と契約し、戦いの途中で一度だけ条件を書き換えられる弾幕シューティングです。[買い切り版のビルド手順](native/README.md)にWindows・Android版とiPhone・iPad向けXcodeプロジェクトをまとめました。本編は日英対応で、オフラインで遊べます。
+
+[最初の一戦と操作方法](native/store/ja/QUICKSTART.md) · [検証結果](native/VALIDATION.md) · [ストア公開前の確認](native/store/README.md)
+
+以下は従来のブラウザー版とオンライン機能の記録です。
+
 > キャンペーン終了後の「フライトの振り返り」はGPT-5.6 Lunaに対応しました。集計結果と装備を確認し、送信に同意して「GPT-5.6 Lunaで振り返る」を押すと、良かった点と次回の練習ポイントを日本語で表示します。スコア・契約・難易度は変更しません。通信・予算・応答検証の問題がある場合はLOCAL RULESを表示します。[実装と本番検証](docs/FLIGHT-DEBRIEF.md)。
 
 > 日本語UI対応：初回はブラウザの優先言語で切り替え、タイトルとSettings（設定）の「Language / 言語」でいつでも変更できます。選択は端末に保存します。新規ユーザーは自動射撃と照準アシストが初期オン、既存のオフ設定は維持します。[実装・検証](docs/JAPANESE-UI.md)。
@@ -8,7 +16,7 @@
 
 > v1.1.0: 契約専用の決着画面に実測結果と署名済み条件を表示。レーザー・Novaの状況別操作案内、再交渉の残回数と待機理由、専用ヘルプを追加しました。[変更と検証](docs/V1.0.0-VALIDATION.md)。公開の59秒／60fps実機動画は以前の画面です。
 
-# NEMESIS PACT v1.0.0 — 起動・確認ガイド
+## NEMESIS PACT v1.0.0 — 起動・確認ガイド
 
 [C++ / Vulkan ネイティブ版の起動・ビルド手順](native/README.md)。Windows・Android版と、立体の盤面を俯瞰するWindows OpenXR・Android XR版を収録しています。
 

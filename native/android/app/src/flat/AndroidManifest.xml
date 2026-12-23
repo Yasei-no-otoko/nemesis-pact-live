@@ -1,6 +1,15 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <activity android:name=".PactActivity" android:screenOrientation="sensorLandscape">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The shared Vulkan renderer links the OpenXR loader, but the phone
+         game never asks for a headset or queries an XR runtime. -->
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR" tools:node="remove" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" tools:node="remove" />
+    <queries tools:node="removeAll" />
+    <!-- Earlier releases dispatch Back through the NDK input queue. -->
+    <application android:enableOnBackInvokedCallback="true" tools:targetApi="33">
+        <!-- The battlefield and simultaneous two-thumb controls are landscape. -->
+        <activity android:name=".PactActivity" android:exported="true"
+            android:screenOrientation="sensorLandscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

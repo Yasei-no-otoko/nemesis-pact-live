@@ -7,6 +7,13 @@
 #include "../pact_vertex.h"
 
 struct PactGeometry;
+struct PactFlatQuality {
+    uint32_t width, height;
+    bool multisample;
+};
+// Select physical raster dimensions independently of the game's logical arena.
+PactFlatQuality pact_flat_quality(VkPhysicalDevice physical, uint32_t gameWidth, uint32_t gameHeight,
+                                  uint32_t outputWidth, uint32_t outputHeight);
 PactGeometry *pact_geometry_create(VkPhysicalDevice physical, VkDevice device);
 struct PactColorTarget {
     VkImage image;

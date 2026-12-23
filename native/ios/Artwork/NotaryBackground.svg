@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The brass vault beneath the Notary. Keep the outer edge opaque. -->
+  <defs>
+    <radialGradient id="vault" cx="46%" cy="44%" r="71%">
+      <stop stop-color="#27968c"/>
+      <stop offset=".45" stop-color="#0d454d"/>
+      <stop offset=".84" stop-color="#061924"/>
+      <stop offset="1" stop-color="#040f19"/>
+    </radialGradient>
+    <linearGradient id="rail" x1=".02" x2=".98" y1=".05" y2=".95">
+      <stop stop-color="#dfbd78"/>
+      <stop offset=".35" stop-color="#ffeec0"/>
+      <stop offset=".53" stop-color="#43817b"/>
+      <stop offset=".85" stop-color="#d4ad6a"/>
+      <stop offset="1" stop-color="#47736b"/>
+    </linearGradient>
+    <g id="tower">
+      <path fill="#061822" fill-opacity=".64" d="M-76 -582H76L57 -447 0 -423 -57 -447Z"/>
+      <path fill="none" stroke="#82d6c8" stroke-opacity=".16" stroke-width="3" d="M-56 -550V-458L0 -439 56 -458V-550M-20 -552V-493L0 -465 20 -493V-552"/>
+      <path fill="#c6995e" fill-opacity=".6" d="M-7 -474 0 -489 7 -474 0 -456Z"/>
+    </g>
+    <g id="radialSector">
+      <path d="M-90 -521 0 -370 90 -521M-71 -507 0 -391 71 -507" fill="none" stroke="#6bf7e1" stroke-width="2" stroke-opacity=".18"/>
+      <path d="M0 -378 68 -521H-68Z" fill="#0e9696" fill-opacity=".14"/>
+      <path d="M0 -388V-536" stroke="#79dfd5" stroke-opacity=".52" stroke-width="4"/>
+      <use xlink:href="#tower" transform="rotate(15)"/>
+      <use xlink:href="#tower" transform="rotate(-15)"/>
+    </g>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#vault)"/>
+  <g transform="translate(512 512)">
+    <g fill="none" stroke="url(#rail)">
+      <circle r="493" stroke-width="6" opacity=".27"/>
+      <circle r="469" stroke-width="16" opacity=".42" stroke-dasharray="1.8 14.5716"/>
+      <circle r="453" stroke-width="2" opacity=".36"/>
+      <circle r="398" stroke-width="2" opacity=".49"/>
+      <circle r="343" stroke-width="31" opacity=".55" stroke-dasharray="3 11.9626"/>
+      <circle r="312" stroke-width="4" opacity=".56"/>
+    </g>
+    <use xlink:href="#radialSector"/>
+    <use xlink:href="#radialSector" transform="rotate(60)"/>
+    <use xlink:href="#radialSector" transform="rotate(120)"/>
+    <use xlink:href="#radialSector" transform="rotate(180)"/>
+    <use xlink:href="#radialSector" transform="rotate(240)"/>
+    <use xlink:href="#radialSector" transform="rotate(300)"/>
+  </g>
+</svg>

@@ -14,6 +14,7 @@ constexpr Color ink = rgb(10, 22, 29), lineColor = rgb(55, 76, 80), amber = rgb(
                 red = rgb(251, 140, 121);
 struct Draw {
     bool japanese = false;
+    bool lowEffects = false;
     std::vector<PactVertex> vertices;
     void tri(PactVertex a, PactVertex b, PactVertex c);
     void rect(float x, float y, float w, float h, Color color, float z = PACT_UI_Z);
@@ -26,4 +27,6 @@ struct Draw {
     float wrap(float x, float baseline, float width, float size, std::string_view s, Color color);
 };
 void arena(Draw &d, const pact::Simulation *sim, pact::Airframe ship, float clock, bool xr = false);
+void bossPortrait(Draw &draw, int sectorIndex, float x, float y, float radius, float clock);
+void shipPortrait(Draw &draw, pact::Airframe kit, float x, float y, float radius, float clock);
 } // namespace art

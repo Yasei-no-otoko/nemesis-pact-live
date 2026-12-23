@@ -9,6 +9,10 @@ extern "C" {
 
 typedef struct PactPresenter PactPresenter;
 
+typedef struct PactInsets {
+    int left, top, right, bottom;
+} PactInsets;
+
 typedef struct PactConfig {
     bool xr;
     void *window;   /* HWND or ANativeWindow; only used for flat mode. */
@@ -29,6 +33,7 @@ typedef struct PactConfig {
        arena widths (right) and heights (toward the pilot). xr-steer-lost drops
        that anchor. The next offset starts from the current ship position. */
     bool (*relativeHand)(void *user);
+    PactInsets safeInsets;
 } PactConfig;
 
 PactPresenter *pact_create(const PactConfig *config);
@@ -41,6 +46,14 @@ void pact_set_xr_preferences(PactPresenter *presenter, bool passthrough, bool us
 /* Run on one owner thread. False signals exit or error. */
 bool pact_frame_vertices(PactPresenter *presenter, const PactVertex *vertices, uint32_t count, uint32_t width,
                          uint32_t height);
+#if defined(__ANDROID__) || defined(_WIN32)
+/* Flat Vulkan. Wait briefly for the previous submission or the next image before
+   generating vertices. A busy surface keeps ownership until the next poll. */
+typedef enum PactFlatStatus { PACT_FLAT_FAILED, PACT_FLAT_BUSY, PACT_FLAT_READY } PactFlatStatus;
+PactFlatStatus pact_prepare_flat(PactPresenter *presenter, uint32_t width, uint32_t height);
+#endif
+/* Window pixels reserved for a camera cutout, navigation bar or mandatory system gestures. */
+void pact_set_safe_insets(PactPresenter *presenter, PactInsets insets);
 void pact_destroy(PactPresenter *presenter);
 
 #ifdef __cplusplus

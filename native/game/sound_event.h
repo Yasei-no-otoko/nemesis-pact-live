@@ -13,6 +13,10 @@ enum class Effect : unsigned {
     Signed = 512,
     Laser = 1024,
     Victory = 2048,
-    Death = 4096
+    Death = 4096,
+    Perfect = 8192,
+    Warning = 16384,
+    Amend = 32768,
+    Upgrade = 65536
 };
 }

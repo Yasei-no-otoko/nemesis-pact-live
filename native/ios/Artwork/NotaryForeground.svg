@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The Notary: six gold nibs pin the jade seal into its brass frame. -->
+  <defs>
+    <linearGradient id="brass" x1=".12" y1="0" x2=".75" y2="1">
+      <stop stop-color="#f4d08a"/>
+      <stop offset=".21" stop-color="#fff7d2"/>
+      <stop offset=".42" stop-color="#f0b963"/>
+      <stop offset=".64" stop-color="#a45d27"/>
+      <stop offset=".88" stop-color="#f7c379"/>
+      <stop offset="1" stop-color="#fff1b4"/>
+    </linearGradient>
+    <linearGradient id="hull" x1="0" y1="0" x2=".45" y2="1">
+      <stop stop-color="#547a80"/>
+      <stop offset=".23" stop-color="#273f4c"/>
+      <stop offset=".62" stop-color="#09222f"/>
+      <stop offset="1" stop-color="#060e1b"/>
+    </linearGradient>
+    <linearGradient id="polish" x1="0" y1=".2" x2="1" y2=".9">
+      <stop stop-color="#715137"/>
+      <stop offset=".39" stop-color="#c8853c"/>
+      <stop offset=".58" stop-color="#f3b55a"/>
+      <stop offset=".82" stop-color="#fff2c2"/>
+      <stop offset="1" stop-color="#ce9141"/>
+    </linearGradient>
+    <linearGradient id="stone" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#f0fff9"/>
+      <stop offset=".42" stop-color="#75f7df"/>
+      <stop offset="1" stop-color="#18c8a9"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop offset=".4" stop-color="#19e9cc" stop-opacity=".47"/>
+      <stop offset=".72" stop-color="#31fff0" stop-opacity=".29"/>
+      <stop offset="1" stop-color="#00f1d0" stop-opacity="0"/>
+    </radialGradient>
+    <g id="vane">
+      <path d="M-88 -169 -85 -257 -7 -418 0 -426 7 -418 85 -257 88 -169 0 -146Z" fill="#05141f"/>
+      <path d="M-82 -192 -71 -268 0 -392 71 -268 82 -192 0 -162Z" fill="url(#hull)" stroke="#5e7980" stroke-width="3"/>
+      <path d="M0 -418 56 -269 0 -198 -56 -269Z" fill="url(#brass)"/>
+      <path d="M0 -418V-213L-37 -269Z" fill="#fff2c5"/>
+      <path d="M0 -418 56 -269 0 -198 33 -269Z" fill="#a25b2b"/>
+      <path d="M0 -366 14 -273 0 -248 -14 -273Z" fill="#0b2c37"/>
+      <path d="M0 -343 5 -276 0 -266 -5 -276Z" fill="#8bffe1"/>
+      <path d="M-61 -238 -33 -212 -69 -205ZM61 -238 33 -212 69 -205Z" fill="#a9ffeb"/>
+    </g>
+    <g id="hinge">
+      <path d="M-41 -226 -29 -291 0 -322 29 -291 41 -226 0 -199Z" fill="#091e2a" stroke="#0a1520" stroke-width="8"/>
+      <path d="M-32 -246 -24 -284 0 -311 24 -284 32 -246 0 -216Z" fill="url(#polish)"/>
+      <path d="M-23 -249 -16 -282 0 -298 16 -282 23 -249 0 -226Z" fill="#0a2632"/>
+      <path d="M0 -285 13 -262 0 -242 -13 -262Z" fill="#72fddf"/>
+      <path d="M0 -285V-242L-13 -262Z" fill="#eeffdf"/>
+    </g>
+    <g id="pair">
+      <use xlink:href="#vane"/>
+      <use xlink:href="#hinge" transform="rotate(30)"/>
+    </g>
+  </defs>
+  <g transform="translate(512 512)">
+    <circle cy="12" r="297" fill="#010e1b" fill-opacity=".65"/>
+    <circle r="280" stroke="url(#brass)" stroke-width="17" fill="url(#hull)"/>
+    <circle r="259" stroke="#070e19" stroke-width="19" fill="none"/>
+    <circle r="255" stroke="#78a39c" stroke-width="4" fill="none" stroke-dasharray="32 12.5059"/>
+    <use xlink:href="#pair"/>
+    <use xlink:href="#pair" transform="rotate(60)"/>
+    <use xlink:href="#pair" transform="rotate(120)"/>
+    <use xlink:href="#pair" transform="rotate(180)"/>
+    <use xlink:href="#pair" transform="rotate(240)"/>
+    <use xlink:href="#pair" transform="rotate(300)"/>
+    <path d="M0 -227 196 -113 196 113 0 227 -196 113 -196 -113Z" fill="url(#polish)" stroke="#091725" stroke-width="10"/>
+    <path d="M0 -227 196 -113 169 -98 0 -195 -169 -98 -196 -113Z" fill="#fff2c6"/>
+    <path d="M0 -227 196 -113 169 -98 0 -195Z" fill="#c88947"/>
+    <path d="M0 -205 177 -102 177 102 0 205 -177 102 -177 -102Z" fill="#091923"/>
+    <circle r="252" fill="url(#halo)"/>
+    <path d="M0 -174 150 -87 150 87 0 174 -150 87 -150 -87Z" fill="url(#stone)" stroke="#ecfff8" stroke-width="5"/>
+    <path d="M-150 -87 0 -174 150 -87 38 -101 -54 -84Z" fill="#edfff5"/>
+    <path d="M-150 -87 -90 -35 -64 68 -150 87Z" fill="#a5ffdd"/>
+    <path d="M150 -87 73 -42 45 68 150 87Z" fill="#01bcb1"/>
+    <path d="M150 -87 73 -42 38 -101Z" fill="#2ed7c3"/>
+    <path d="M-150 87 -64 68 45 68 0 174Z" fill="#24d9b1"/>
+    <path d="M45 68 150 87 0 174Z" fill="#03898c"/>
+    <path d="M-54 -84 38 -101 -64 68 -90 -35Z" fill="#ceffed" opacity=".48"/>
+    <path d="M-64 90V-65L-40 -78 42 21V-57L25 -78H76L63 -55V66L41 79 -40 -21V65L-61 90Z" fill="#08323b"/>
+    <path d="M-42 -81 43 21 43 34 -54 -78Z" fill="#087770"/>
+  </g>
+</svg>

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -330,6 +331,45 @@ struct PactGeometry {
         return ok;
     }
 };
+
+PactFlatQuality pact_flat_quality(VkPhysicalDevice physical, uint32_t gameWidth, uint32_t gameHeight,
+                                  uint32_t outputWidth, uint32_t outputHeight) {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physical, &props);
+    const bool software = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ||
+                          std::strstr(props.deviceName, "SwiftShader") ||
+                          std::strstr(props.deviceName, "llvmpipe") ||
+                          std::strstr(props.deviceName, "lavapipe") ||
+                          std::strstr(props.deviceName, "Microsoft Basic Render");
+    PactFlatQuality quality{gameWidth, gameHeight, !software};
+#ifdef _WIN32
+    // Keep integrated GPUs and smaller dedicated heaps on the base raster.
+    // Five megapixels limit 4x color + depth + resolve to roughly 134 MiB.
+    if (!software && props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && gameWidth && gameHeight &&
+        outputWidth > gameWidth && outputHeight > gameHeight) {
+        VkPhysicalDeviceMemoryProperties memory{};
+        vkGetPhysicalDeviceMemoryProperties(physical, &memory);
+        for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
+            const auto &heap = memory.memoryHeaps[i];
+            if (!(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) || heap.size < (2ull << 30))
+                continue;
+            const double limit = std::sqrt(5000000. / gameWidth / gameHeight);
+            const double scale = std::min({2., limit, double(outputWidth) / gameWidth, double(outputHeight) / gameHeight});
+            const auto w = uint32_t(gameWidth * scale + .5), h = uint32_t(gameHeight * scale + .5);
+            if (scale > 1 && w <= props.limits.maxFramebufferWidth && h <= props.limits.maxFramebufferHeight &&
+                std::max(w, h) <= props.limits.maxImageDimension2D) {
+                quality.width = w;
+                quality.height = h;
+            }
+            break;
+        }
+    }
+#else
+    (void)outputWidth;
+    (void)outputHeight;
+#endif
+    return quality;
+}
 
 PactGeometry *pact_geometry_create(VkPhysicalDevice physical, VkDevice device) {
     auto *g = new PactGeometry;

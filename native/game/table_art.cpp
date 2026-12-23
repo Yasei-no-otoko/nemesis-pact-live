@@ -332,8 +332,8 @@ void pilotDrive(Draw &d, const pact::Pilot &p, float clock) {
         for (int i = 0; i < 4; i++)
             arc(d, p.x, p.y, 30, tau * i / 4 + clock * .8f, .62f, 2.6f, rgb(133, 224, 231), 16, 8);
     if (p.parry > 0) {
-        gauge(d, p.x, p.y, 69, 32, ivory, 21);
-        d.ring(p.x, p.y, 70, 3.8f, mint, 21, 48);
+        gauge(d, p.x, p.y, pact::parryRadius - 1, 32, ivory, 21);
+        d.ring(p.x, p.y, pact::parryRadius, 3.8f, mint, 21, 48);
     }
     if (p.dash > 0)
         for (float y : {-19.f, 19.f})
@@ -408,7 +408,8 @@ void telegraph(Draw &d, const pact::Enemy &e, float t) {
     }
     bool fan = e.tell == pact::Tell::Fan;
     for (int lane = fan ? -1 : 0; lane <= (fan ? 1 : 0); lane++) {
-        float a = e.tellAngle + lane * .39f, L = std::min(edgeDistance(e.x, e.y, a), fan ? 300.f : 1600.f);
+        float a = e.tellAngle + lane * pact::fanHalfCount(e.phase) * pact::fanStep;
+        float L = std::min(edgeDistance(e.x, e.y, a), fan ? 300.f : 1600.f);
         float cs = std::cos(a), sn = std::sin(a), skip = std::fmod(t * 27, 26.f);
         Color c = fan ? amber : rgb(252, 130, 209);
         for (float at = 42 + skip; at < L; at += 26) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "pact_present.h"
+#include "flat_frame.h"
 #include "xr_hands.h"
 #include "xr_steering.h"
 
@@ -65,10 +66,11 @@ struct PactPresenter {
     VkCommandPool pool{};
     VkCommandBuffer commands{};
     VkFence finished{};
-    VkFence acquired{};
+    VkSemaphore imageAvailable{};
+    pact::FlatFrame pendingFrame;
     VkImage source{};
     VkDeviceMemory sourceMemory{};
-    VkExtent2D sourceSize{};
+    VkExtent2D sourceSize{}, sourceLayout{};
 
     XrInstance xr{};
     XrSystemId system{};

@@ -118,6 +118,10 @@ int demoChoice(const Simulation &w) {
     return 0;
 }
 bool advanceDemoMenu(Simulation &w) {
+    // A demo leaves the signed pact untouched. Keeping the current terms is
+    // distinct from signing the first (read-only) comparison card.
+    if (w.phase == Phase::Parley)
+        return w.cancelParley();
     if (w.phase == Phase::Route) {
         constexpr std::string_view priority[] = {"second", "lens",   "capacitor", "satellite",
                                                  "echo",   "needle", "nova",      "razor"};

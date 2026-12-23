@@ -1,20 +1,41 @@
 #include "pact_game.h"
 #include "art.h"
+#include "checkpoint.h"
+#include "pilot_profile.h"
+#include "pact_locale.h"
 #include "xr_console.h"
 #include "audio.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <string>
 
 using namespace pact;
 using namespace art;
 namespace {
-enum class Screen { Title, Hangar, Run, Controls, Pause, Shop, Terms, Breach, Abandon };
+enum class Screen {
+    Title,
+    Hangar,
+    Run,
+    Controls,
+    Pause,
+    Shop,
+    Terms,
+    Breach,
+    Abandon,
+    Settings,
+    Replace,
+    Privacy,
+    Credits,
+    Trials,
+    SoundRoom,
+    Quit
+};
+enum class Device { Keyboard, Pad, Touch };
 enum class Action {
     First,
     Campaign,
@@ -56,12 +77,37 @@ enum class Action {
     Room,
     Eye,
     Steering,
-    Exit
+    Settings,
+    Volume,
+    Effects,
+    Hand,
+    TextSize,
+    Tips,
+    Continue,
+    SaveAndExit,
+    Overwrite,
+    Training,
+    NewRun,
+    Privacy,
+    Credits,
+    PrivacyLink,
+    Trials,
+    TrialBoss,
+    TrialLaunch,
+    Exit,
+    SoundRoom,
+    CueStep,
+    Solo,
+    Variation,
+    EffectStep,
+    Audition
 };
 struct Button {
     float x, y, w, h;
     Action action;
     int index;
+    std::string name;
+    bool enabled = true;
 };
 constexpr const char *modes[]{"Expedition", "Boss gauntlet", "Classic", "Training"};
 constexpr const char *kits[]{"Vanguard", "Wraith", "Bastion"};
@@ -70,13 +116,19 @@ constexpr const char *directors[]{"Balanced", "Pursuit", "Crossfire"};
 constexpr const char *shields[]{"None", "Left", "Center", "Right"};
 constexpr const char *prices[]{"Gun damage -35%", "Extra turrets every 9s", "Incoming damage x2",
                                "Boss attacks +25%"};
-std::string num(int v) { return std::to_string(v); }
+std::string num(int v) {
+    return std::to_string(v);
+}
+std::string two(int v) {
+    return (v < 10 ? "0" : "") + num(v);
+}
 } // namespace
 
 struct PactGame {
     Draw draw;
     Audio audio;
     std::unique_ptr<Simulation> run;
+    std::unique_ptr<Simulation> savedRun;
     Screen screen = Screen::Title, helpReturn = Screen::Title;
     std::vector<Button> buttons;
     Input input;
@@ -87,7 +139,39 @@ struct PactGame {
     std::string feedback;
     std::filesystem::path profile;
     int best = 0;
-    bool mutedAudio = false;
+    bool mutedAudio = false, hostAudioBlocked = false;
+    // Hit tests and accessibility queries can rebuild a dirty UI without
+    // showing it to the player. Count only subsequent frame updates.
+    float decisionAge = 1;
+    Device device = Device::Keyboard;
+    int side = 0;
+    int canvasWidth() const { return 1280 + 2 * side; }
+    float arenaX(float u) const { return u * canvasWidth() - side; }
+    bool thumbRails() const { return touch() && side >= 148; }
+    int volume[3] = {8, 7, 8};
+    bool leftHanded = false, largeText = false, hints = true, readOnlyRun = false;
+    bool checkpointError = false, unreadableCheckpoint = false, suspended = false;
+    PilotWrite profileResult = PilotWrite::Saved;
+    bool unreadablePilot = false;
+    float recoveryNoticeUntil = 0;
+    int cue = 0, variation = 0, effectIndex = 0;
+    bool previewMusic = true;
+    float musicTime = 0, previewLength = 1, previewRemaining = 0;
+    unsigned previewEvent = 0;
+    bool isBossCue() const { return cue >= 4 && cue <= 14 && cue % 2 == 0; }
+    bool privacyLinkEnabled = false, privacyLinkRequested = false;
+    float countdown = 0, aimStickX = 0, aimStickY = 0;
+    Screen settingsReturn = Screen::Title;
+    // Independently compare runs with the same rules. The original profile's best is retained.
+    std::array<int, 15> records{};
+    int lastRecord = 0;
+    int trialBoss = 0;
+    bool earnedSeal = false;
+    // 0 = open. 1, 2 and 3 are the strongest completed difficulty so far.
+    std::array<int, 18> seals{};
+    int sealCount() const {
+        return int(std::count_if(seals.begin(), seals.end(), [](int v) { return v > 0; }));
+    }
     bool xr = false, roomSupported = false, opaqueSupported = true, eyeSupported = false;
     bool room = true, eye = false, requestEye = false;
     bool relativeHand = true;
@@ -96,59 +180,116 @@ struct PactGame {
     float uiX = -1, uiY = -1, rightX = -1, rightY = -1;
 
     bool inCombat() const { return screen == Screen::Run && run && run->phase == Phase::Combat; }
+    bool manualExpedition() const {
+        return run && run->mode == Mode::Expedition && !run->isTrial() && !demo && !readOnlyRun;
+    }
+    int recordIndex() const { return int(run->mode) * 3 + int(run->currentDifficulty()); }
+    const char *tr(const char *en, const char *ja) const { return draw.japanese ? ja : en; }
+    bool touch() const { return !xr && device == Device::Touch; }
+    bool pad() const { return !xr && device == Device::Pad; }
+    void checkpoint() {
+        if (profile.empty() || !manualExpedition() || run->phase == Phase::Parley ||
+            (run->phase == Phase::Combat && run->waveTime != 0))
+            return;
+        if (run->phase == Phase::Won || run->phase == Phase::Dead) {
+            savedRun.reset();
+            checkpointError = !clearCheckpoint(profile.parent_path());
+        } else {
+            checkpointError = !saveCheckpoint(profile.parent_path(), *run);
+            if (!checkpointError) {
+                unreadableCheckpoint = false;
+                savedRun = std::make_unique<Simulation>(*run);
+                savedRun->soundEvents = 0;
+            }
+        }
+    }
+    void silenceInputs() {
+        input = Input{};
+        fire = false;
+        aimStickX = aimStickY = 0;
+    }
+    void resumeFlight() {
+        silenceInputs();
+        enter(Screen::Run);
+        countdown = inCombat() && !xr ? 1.5f : 0.f;
+    }
 
-    void save() const {
-        if (profile.empty())
+    void save() {
+        if (profile.empty() || unreadablePilot)
             return;
-        auto temporary = profile;
-        temporary +=
-            "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
-        std::ofstream out(temporary);
-        if (!out)
-            return;
-        out << int(draw.japanese) << ' ' << ship << ' ' << level << ' ' << int(automatic) << ' ' << best
-            << ' ' << int(mutedAudio) << ' ' << int(room) << ' ' << int(relativeHand) << '\n';
-        out.close();
-        std::error_code error;
-        if (out)
-            std::filesystem::rename(temporary, profile, error);
-        if (!out || error)
-            std::filesystem::remove(temporary, error);
+        const PilotProfile data{draw.japanese, ship,         level,
+                                automatic,     best,         mutedAudio,
+                                room,          relativeHand, {volume[0], volume[1], volume[2]},
+                                leftHanded,    largeText,    draw.lowEffects,
+                                hints,         records,      seals};
+        profileResult = savePilotProfile(profile.parent_path(), data);
+        recoveryNoticeUntil = 0;
+        dirty = true;
+    }
+    void retrySave() {
+        if (profileResult != PilotWrite::Saved)
+            save();
     }
     void configure(const char *dir, const char *lang) {
         draw.japanese = lang && std::string_view(lang).substr(0, 2) == "ja";
-        if (dir && *dir) {
-            std::error_code error;
-            auto folder = std::filesystem::u8path(dir);
-            std::filesystem::create_directories(folder, error);
-            if (!error) {
-                profile = folder / "pilot-v1.txt";
-                int ja, k, l, a, b, m;
-                std::ifstream in(profile);
-                if (in >> ja >> k >> l >> a >> b >> m) {
-                    draw.japanese = ja == 1;
-                    ship = std::clamp(k, 0, 2);
-                    level = std::clamp(l, 0, 2);
-                    automatic = a != 0;
-                    best = std::max(0, b);
-                    mutedAudio = m != 0;
-                    int savedRoom;
-                    if (in >> savedRoom)
-                        room = savedRoom != 0;
-                    int savedSteering;
-                    if (in >> savedSteering)
-                        relativeHand = savedSteering != 0;
-                }
-            }
-        }
         dirty = true;
+        if (!dir || !*dir)
+            return;
+        const auto folder = std::filesystem::u8path(dir);
+        profile = folder / "pilot-v1.txt";
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        if (error) {
+            // Neither slot was inspected. Keep this session offline even if
+            // access returns before a suspend, settings change or abandonment.
+            profile.clear();
+            savedRun.reset();
+            unreadablePilot = true;
+            return;
+        }
+        savedRun = loadCheckpoint(folder, &unreadableCheckpoint);
+        PilotProfile data;
+        const auto state = loadPilotProfile(folder, data);
+        // Do not overwrite unreadable files with a blank pilot on backgrounding.
+        unreadablePilot = state == PilotRead::Failed;
+        if (unreadablePilot || state == PilotRead::Missing)
+            return;
+        if (state == PilotRead::Recovered)
+            recoveryNoticeUntil = clock + 6;
+        draw.japanese = data.japanese;
+        ship = data.ship;
+        level = data.level;
+        automatic = data.automatic;
+        best = data.best;
+        mutedAudio = data.mutedAudio;
+        room = data.room;
+        relativeHand = data.relativeHand;
+        std::copy(data.volume.begin(), data.volume.end(), volume);
+        leftHanded = data.leftHanded;
+        largeText = data.largeText;
+        draw.lowEffects = data.lowEffects;
+        hints = data.hints;
+        records = data.records;
+        seals = data.seals;
     }
 
     void enter(Screen s) {
+        decisionAge = -1;
+        if (s == Screen::Pause || s == Screen::Title)
+            retrySave();
+        if (s != Screen::SoundRoom) {
+            previewRemaining = 0;
+            previewEvent = 0;
+        }
         screen = s;
+        countdown = 0;
+        if (s != Screen::Run)
+            silenceInputs();
         input.followHand = false;
         uiX = uiY = -1;
-        focus = selected = 0;
+        // Modal screens do not change the underlying offer. Only a new phase or
+        // a new run resets it. Keep keyboard focus on the chosen card on return.
+        focus = s == Screen::Run && run && !run->choices.empty() ? selected : 0;
         feedback.clear();
         dirty = true;
         input.dash = input.parry = input.nova = input.breach = false;
@@ -156,7 +297,7 @@ struct PactGame {
     }
     void launch(Mode m, bool repeat = false) {
         static constexpr Mode campaign[]{Mode::Expedition, Mode::Gauntlet, Mode::Classic, Mode::Training};
-        if (m != Mode::FirstContact)
+        if (m != Mode::FirstContact && !repeat)
             m = campaign[mode];
         auto seed = repeat && run
                         ? run->seed
@@ -164,38 +305,103 @@ struct PactGame {
         run = std::make_unique<Simulation>(m, seed, static_cast<Difficulty>(level),
                                            m == Mode::FirstContact ? Airframe::Vanguard
                                                                    : static_cast<Airframe>(ship));
-        input = Input{};
-        fire = false;
+        silenceInputs();
+        readOnlyRun = demo;
         director = 0;
         demoDelay = 0;
+        selected = 0;
+        enter(Screen::Run);
+        checkpoint();
+    }
+    void launchTrial(bool retry = false) {
+        const int offer = retry && run && run->trialSlot() >= 0 ? run->trialSlot() % 3 : 0;
+        auto sim = std::make_unique<Simulation>(Mode::Expedition, "PACT-TRIAL-" + num(trialBoss + 1),
+                                                static_cast<Difficulty>(level), static_cast<Airframe>(ship));
+        if (!sim->prepareTrial(trialBoss))
+            return;
+        run = std::move(sim);
+        silenceInputs();
+        demo = readOnlyRun = earnedSeal = false;
+        selected = offer;
         enter(Screen::Run);
     }
     void phaseChange() {
+        decisionAge = -1;
         input.followHand = false;
         focus = selected = 0;
         feedback.clear();
         dirty = true;
         demoDelay = .8f;
-        if (!demo && (run->phase == Phase::Won || run->phase == Phase::Dead) && run->score > best) {
-            best = run->score;
+        checkpoint();
+        if (run->isTrial()) {
+            const int slot = run->trialSlot();
+            if (!demo && !readOnlyRun && !run->broken && run->phase == Phase::Won && slot >= 0 &&
+                slot < int(seals.size())) {
+                int rank = 1 + int(run->currentDifficulty());
+                earnedSeal = seals[slot] < rank;
+                seals[slot] = std::max(rank, seals[slot]);
+                save();
+            }
+            return;
+        }
+        if (!demo && !readOnlyRun && run->mode != Mode::Training &&
+            (run->phase == Phase::Won || run->phase == Phase::Dead)) {
+            auto &high = records[recordIndex()];
+            lastRecord = high;
+            high = std::max(high, run->score);
+            best = std::max(best, high);
             save();
         }
     }
     void back() {
         switch (screen) {
         case Screen::Title:
+#if defined(_WIN32)
+            if (!xr)
+                enter(Screen::Quit);
+            else
+                quit = true;
+#elif !defined(__APPLE__)
             quit = true;
+#endif
             break;
+        case Screen::Quit:
+        case Screen::Trials:
         case Screen::Hangar:
             enter(Screen::Title);
             break;
         case Screen::Controls:
             enter(helpReturn);
             break;
+        case Screen::Settings:
+            enter(settingsReturn);
+            break;
+        case Screen::Credits:
+            enter(Screen::Privacy);
+            break;
+        case Screen::SoundRoom:
+            enter(Screen::Settings);
+            break;
+        case Screen::Privacy:
+            enter(Screen::Settings);
+            break;
+        case Screen::Replace:
+            enter(Screen::Hangar);
+            break;
+        case Screen::Pause:
+        case Screen::Breach:
+            resumeFlight();
+            break;
         case Screen::Run:
-            if (run->phase == Phase::Dead || run->phase == Phase::Won) {
+            if (run->isTrial() &&
+                (run->phase == Phase::Pact || run->phase == Phase::Dead || run->phase == Phase::Won)) {
+                use(Action::Trials);
+            } else if (run->phase == Phase::Dead || run->phase == Phase::Won) {
                 run.reset();
                 enter(Screen::Title);
+            } else if (run->phase == Phase::Parley) {
+                run->cancelParley();
+                phaseChange();
             } else
                 enter(Screen::Pause);
             break;
@@ -207,6 +413,30 @@ struct PactGame {
             break;
         }
     }
+    void advanceDecisionClock(float dt) {
+        decisionAge = decisionAge < 0 ? 0 : std::min(1.f, decisionAge + dt);
+    }
+    bool canPress(const Button &b) const {
+        if (!b.enabled)
+            return false;
+        // A second finger or a quick double click must not commit an offer
+        // occupying the previous button's location. Keep cancel, navigation,
+        // volume steps and all combat inputs immediate.
+        switch (b.action) {
+        case Action::ConfirmBreak:
+        case Action::ConfirmEnd:
+        case Action::Overwrite:
+        case Action::Sign:
+        case Action::CustomSign:
+        case Action::Buy:
+        case Action::Repair:
+        case Action::Exit:
+        case Action::PrivacyLink:
+            return decisionAge >= .2f;
+        default:
+            return true;
+        }
+    }
     void use(Action a, int index = 0) {
         dirty = true;
         switch (a) {
@@ -216,13 +446,118 @@ struct PactGame {
             break;
         case Action::Campaign:
             demo = false;
+            run.reset();
+            mode = 0;
             enter(Screen::Hangar);
             break;
         case Action::Back:
             back();
             break;
         case Action::Resume:
-            enter(Screen::Run);
+            resumeFlight();
+            break;
+        case Action::Continue:
+            if (savedRun) {
+                run = std::make_unique<Simulation>(*savedRun);
+                mode = 0;
+                level = int(run->currentDifficulty());
+                ship = int(run->currentAirframe());
+                director = int(run->currentDirector());
+                demo = readOnlyRun = false;
+                selected = 0;
+                // Retry the preserved snapshot after a failed replacement.
+                if (checkpointError)
+                    checkpoint();
+                resumeFlight();
+            }
+            break;
+        case Action::SaveAndExit:
+            if (manualExpedition() && savedRun && !checkpointError) {
+                run.reset();
+                enter(Screen::Title);
+            }
+            break;
+        case Action::Training:
+            demo = false;
+            mode = 3;
+            launch(Mode::Training);
+            break;
+        case Action::Trials:
+            run.reset();
+            demo = readOnlyRun = earnedSeal = false;
+            enter(Screen::Trials);
+            focus = trialBoss;
+            break;
+        case Action::TrialBoss:
+            if (index >= 0 && index < 6) {
+                trialBoss = index;
+                focus = index;
+            }
+            break;
+        case Action::TrialLaunch:
+            launchTrial();
+            break;
+        case Action::Privacy:
+            enter(Screen::Privacy);
+            break;
+        case Action::Credits:
+            enter(Screen::Credits);
+            break;
+        case Action::SoundRoom:
+            musicTime = 0;
+            enter(Screen::SoundRoom);
+            break;
+        case Action::CueStep:
+            cue = (cue + 17 + index) % 17;
+            variation = 0;
+            musicTime = 0;
+            break;
+        case Action::Solo:
+            previewMusic = !previewMusic;
+            break;
+        case Action::Variation:
+            if (isBossCue())
+                variation = (variation + 1) % 4;
+            break;
+        case Action::EffectStep:
+            effectIndex = (effectIndex + index + 17) % 17;
+            previewRemaining = 0;
+            previewEvent = 0;
+            break;
+        case Action::Audition:
+            if (!mutedAudio && !suspended && !hostAudioBlocked && volume[0] && volume[2])
+                audition();
+            break;
+        case Action::PrivacyLink:
+            if (privacyLinkEnabled && screen == Screen::Privacy)
+                privacyLinkRequested = true;
+            break;
+        case Action::Settings:
+            settingsReturn = screen;
+            enter(Screen::Settings);
+            break;
+        case Action::Volume: {
+            auto &value = volume[index / 2];
+            value = std::clamp(value + (index % 2 ? 1 : -1), 0, 10);
+            mutedAudio = false;
+            save();
+            break;
+        }
+        case Action::Effects:
+            draw.lowEffects = !draw.lowEffects;
+            save();
+            break;
+        case Action::Hand:
+            leftHanded = !leftHanded;
+            save();
+            break;
+        case Action::TextSize:
+            largeText = !largeText;
+            save();
+            break;
+        case Action::Tips:
+            hints = !hints;
+            save();
             break;
         case Action::Help:
             helpReturn = screen;
@@ -249,6 +584,10 @@ struct PactGame {
             break;
         case Action::Sound:
             mutedAudio = !mutedAudio;
+            if (mutedAudio) {
+                previewEvent = 0;
+                previewRemaining = 0;
+            }
             save();
             break;
         case Action::Room:
@@ -275,8 +614,23 @@ struct PactGame {
             quit = true;
             break;
         case Action::Launch:
+            // A temporarily inaccessible slot may now be recoverable.
+            if (mode == 0 && unreadableCheckpoint)
+                savedRun = loadCheckpoint(profile.parent_path(), &unreadableCheckpoint);
+            if (mode == 0 && (savedRun || unreadableCheckpoint)) {
+                enter(Screen::Replace);
+                break;
+            }
+            [[fallthrough]];
+        case Action::Overwrite:
             demo = false;
             launch(Mode::Expedition);
+            if (checkpointError && manualExpedition() && (savedRun || unreadableCheckpoint)) {
+                // An unsuccessful replacement must leave the old run playable.
+                run.reset();
+                enter(Screen::Replace);
+                feedback = "Checkpoint unavailable";
+            }
             break;
         case Action::Demo:
             demo = true;
@@ -285,20 +639,31 @@ struct PactGame {
             break;
         case Action::TakeControl:
             demo = false;
+            readOnlyRun = true;
             enter(Screen::Pause);
             break;
+        case Action::NewRun:
+            mode = 0;
+            use(Action::Launch);
+            break;
         case Action::Retry:
-            launch(run->mode, true);
+            if (run->isTrial())
+                launchTrial(true);
+            else if (readOnlyRun)
+                use(Action::Campaign);
+            else
+                launch(run->mode, true);
             break;
         case Action::Select:
             selected = index;
+            feedback.clear();
             break;
         case Action::Sign:
-            if (run->choose(selected))
+            if (run->canChoose(selected) && run->choose(selected))
                 phaseChange();
             break;
         case Action::Edit:
-            draft = run->revision ? run->covenant : Covenant{};
+            draft = run->previewCovenant(selected);
             enter(Screen::Terms);
             break;
         case Action::Shield:
@@ -314,20 +679,22 @@ struct PactGame {
             draft.price = static_cast<Covenant::Price>((int(draft.price) + 1) % 4);
             break;
         case Action::CustomSign:
-            if (run->signCovenant(draft))
+            if (run->signCovenant(draft)) {
                 enter(Screen::Run);
-            else
+                phaseChange();
+            } else
                 feedback = "Adjust the benefits or choose a higher price.";
             break;
         case Action::Parley:
             if (run->phase == Phase::Parley) {
                 run->cancelParley();
+                enter(Screen::Run);
                 phaseChange();
             } else if (run->requestParley())
                 phaseChange();
             break;
         case Action::Break:
-            if (!run->broken)
+            if (!run->broken && run->mode != Mode::Training)
                 enter(Screen::Breach);
             break;
         case Action::ConfirmBreak:
@@ -337,8 +704,22 @@ struct PactGame {
         case Action::End:
             enter(Screen::Abandon);
             break;
-        case Action::Home:
         case Action::ConfirmEnd:
+            if (run->isTrial()) {
+                use(Action::Trials);
+                break;
+            }
+            if (manualExpedition()) {
+                if (!profile.empty() && !clearCheckpoint(profile.parent_path()) &&
+                    loadCheckpoint(profile.parent_path())) {
+                    feedback = "Could not clear the previous save.";
+                    break;
+                }
+                savedRun.reset();
+                checkpointError = false;
+            }
+            [[fallthrough]];
+        case Action::Home:
             run.reset();
             demo = false;
             enter(Screen::Title);
@@ -347,15 +728,26 @@ struct PactGame {
             enter(Screen::Shop);
             break;
         case Action::Buy:
-            feedback = run->purchase(index) ? "Relic equipped." : "Unable to purchase this relic.";
+            if (run->purchase(index)) {
+                decisionAge = -1;
+                feedback = "Relic equipped.";
+                checkpoint();
+            } else
+                feedback = "Unable to purchase this relic.";
             focus = 0;
             break;
         case Action::Repair:
-            feedback = run->repair() ? "Hull restored." : "Repair needs 35 credits and damaged hull.";
+            if (run->repair()) {
+                decisionAge = -1;
+                feedback = "Hull restored.";
+                checkpoint();
+            } else
+                feedback = "Repair needs 35 credits and damaged hull.";
             break;
         case Action::Director:
             director = (director + 1) % 3;
-            run->setDirector(static_cast<Director>(director));
+            if (run->setDirector(static_cast<Director>(director)))
+                checkpoint();
             break;
         case Action::Parry:
             input.parry = true;
@@ -377,13 +769,74 @@ struct PactGame {
             if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
                 return i;
         }
-        return -1;
+        // Touch-only forgiveness in the gap between controls. Visible targets
+        // always win. A tap outside an irreversible choice cannot confirm it.
+        if (!touch() || x < -side || x > 1280 + side || y < 0 || y > 800)
+            return -1;
+        float nearest = 1e9f;
+        int result = -1;
+        for (int i = 0; i < int(buttons.size()); ++i) {
+            const auto &b = buttons[i];
+            if (!b.enabled || b.action == Action::ConfirmBreak || b.action == Action::ConfirmEnd ||
+                b.action == Action::Overwrite || b.action == Action::Buy || b.action == Action::Repair ||
+                b.action == Action::Sign || b.action == Action::CustomSign || b.action == Action::Exit)
+                continue;
+            const float dx = std::abs(x - b.x - b.w * .5f), dy = std::abs(y - b.y - b.h * .5f);
+            if (dx > std::max(48.f, b.w * .5f) || dy > std::max(48.f, b.h * .5f))
+                continue;
+            float distance = std::hypot(std::max(0.f, dx - b.w * .5f), std::max(0.f, dy - b.h * .5f));
+            if (distance < nearest) {
+                nearest = distance;
+                result = i;
+            }
+        }
+        return result;
+    }
+    // Use the actual button rectangles. First prefer the same column/row,
+    // then the nearest gap. Skip unavailable actions. Wrap only on the same
+    // axis, so pressing Right on a vertical list cannot confirm an action.
+    int adjacent(std::string_view direction) const {
+        const bool horizontal = direction == "left" || direction == "right";
+        const int sign = direction == "up" || direction == "left" ? -1 : 1;
+        const Button &from = buttons[focus];
+        if (screen == Screen::Trials && horizontal) {
+            if (from.action == Action::TrialBoss && sign > 0)
+                return 6;
+            if ((from.action == Action::Kit || from.action == Action::TrialLaunch) && sign < 0)
+                return trialBoss;
+        }
+        const auto axis = [&](const Button &b) { return horizontal ? b.x + b.w * .5f : b.y + b.h * .5f; };
+        const auto perp = [&](const Button &b) { return horizontal ? b.y + b.h * .5f : b.x + b.w * .5f; };
+        int closest = focus;
+        float bestCost = 1e8f;
+        for (int i = 0; i < int(buttons.size()); ++i) {
+            const auto &to = buttons[i];
+            if (i == focus || !to.enabled)
+                continue;
+            const float delta = sign * (axis(to) - axis(from));
+            const float extent = .5f * (horizontal ? from.w + to.w : from.h + to.h);
+            const float sideDistance = std::abs(perp(from) - perp(to));
+            const float across = .5f * (horizontal ? from.h + to.h : from.w + to.w);
+            if (std::abs(delta) < extent - 1.f)
+                continue;
+            const bool aligned = sideDistance < across;
+            if (!aligned && (horizontal || delta < 0))
+                continue;
+            const float cost =
+                (delta < 0 ? 5000.f : 0.f) + delta - extent + (aligned ? 0.f : 1700.f) + sideDistance * .36f;
+            if (cost < bestCost) {
+                closest = i;
+                bestCost = cost;
+            }
+        }
+        return closest;
     }
     void button(float x, float y, float w, float h, std::string_view label, Action a, int index = 0,
                 bool primary = false) {
         int id = int(buttons.size());
-        buttons.push_back({x, y, w, h, a, index});
-        const bool hot = xr && inCombat()    ? hit(uiX, uiY) == id
+        buttons.push_back({x, y, w, h, a, index, std::string(label)});
+        const bool hot = !xr && inCombat()   ? device == Device::Keyboard && hit(hoverX, hoverY) == id
+                         : xr && inCombat()  ? hit(uiX, uiY) == id
                          : xr && hoverX >= 0 ? hit(hoverX, hoverY) == id
                                              : focus == id;
         if (xr) {
@@ -397,13 +850,7 @@ struct PactGame {
             draw.text(x + 19, y + (h + sz * .65f) / 2 - 1, sz, label, primary ? ink : ivory);
             return;
         }
-        Color bg = primary ? mint : hot ? rgb(41, 64, 67) : rgb(20, 35, 43);
-        draw.rect(x, y, w, h, bg);
-        draw.rect(x, y, w, 1, hot ? mint : lineColor);
-        if (hot)
-            draw.rect(x, y, 3, h, primary ? brass : mint);
-        const float sz = std::min(24.f, std::max(16.f, (w - 24) / std::max(1.f, draw.measure(1, label))));
-        draw.text(x + 15, y + (h + sz * .62f) / 2, sz, label, primary ? ink : ivory);
+        flatButton(buttons.back(), primary, hot);
     }
     void chapter(std::string title, std::string_view desc, std::string_view label) {
         if (xr) {
@@ -417,68 +864,31 @@ struct PactGame {
         draw.text(56, 181, 80, title, ivory, true);
         draw.text(59, 230, 23, desc, muted);
     }
-    void cards() {
-        const Phase phase = run->phase;
-        const bool route = phase == Phase::Route, pact = phase == Phase::Pact || phase == Phase::Parley;
-        const bool contact = run->mode == Mode::FirstContact;
-        std::string title = route                     ? "Choose your passage."
-                            : phase == Phase::Upgrade ? "Refit your airframe."
-                            : phase == Phase::Parley  ? "Amend the covenant."
-                                                      : "Put it in writing.";
-        chapter(title,
-                route  ? "Choose a route into the next encounter."
-                : pact ? "Review the benefit and its price. Sign to apply your terms."
-                       : "Select one upgrade for the rest of this run.",
-                contact ? "FIRST CONTACT   /   LIVING COVENANT"
-                        : ("SECTOR " + num(run->stage + 1) + "   /   " + sectors[run->stage].name));
-        for (int i = 0; i < int(run->choices.size()); ++i) {
-            float x = 56 + i * 394;
-            const auto &c = run->choices[i];
-            buttons.push_back({x, 287, 376, 252, Action::Select, i});
-            const bool chosen = selected == i;
-            if (xr)
-                console::keycap(draw, x, 287, 376, 252, chosen ? rgb(26, 60, 61) : rgb(22, 42, 50),
-                                chosen                             ? mint
-                                : focus == int(buttons.size()) - 1 ? ivory
-                                                                   : lineColor,
-                                focus == int(buttons.size()) - 1);
-            else {
-                draw.rect(x, 287, 376, 252, chosen ? rgb(29, 53, 56) : rgb(19, 33, 42));
-                draw.rect(x, 287, 376, 3, (chosen || focus == int(buttons.size()) - 1) ? mint : lineColor);
-            }
-            draw.text(x + 20, 332, xr ? 22.f : 17.f,
-                      chosen  ? "SELECTED"
-                      : route ? "ROUTE"
-                      : pact  ? "OFFER"
-                              : "UPGRADE",
-                      chosen ? mint : brass, false, 1);
-            float ts = std::min(47.f, 335 / std::max(1.f, draw.measure(1, c.title, true)));
-            draw.text(x + 20, 395, ts, c.title, ivory, true);
-            float next = draw.wrap(x + 20, 447, 334, 21, c.benefit, ivory);
-            if (!c.price.empty())
-                draw.wrap(x + 20, next + 7, 334, 19, c.price, brass);
-        }
-        button(56, 592, 310, 66,
-               route  ? "Enter this route"
-               : pact ? "Sign & enter combat"
-                      : "Install upgrade",
-               Action::Sign, 0, true);
-        if (contact) {
-            button(385, 592, 238, 66, "Edit clauses", Action::Edit);
-            if (xr && relativeHand)
-                draw.text(57,728,25,"Move your open left hand to fly. Pinch with the right to act.",muted);
-            if (phase == Phase::Parley)
-                button(643, 592, 240, 66, "Keep current terms", Action::Parley);
-        } else if (run->mode == Mode::Expedition || run->mode == Mode::Gauntlet) {
-            button(385, 592, 225, 66, "Relics & repair", Action::Shop);
-            if (route && run->mode == Mode::Expedition)
-                button(628, 592, 312, 66, std::string("Formation / ") + directors[director],
-                       Action::Director);
-            draw.text(57, 728, 21, "Salvage   " + num(run->credits) + " cr", brass);
-        }
-        if (demo)
-            button(1003, 690, 221, 55, "Take control", Action::TakeControl);
-    }
+    void cards();
+    void flatButton(const Button &b, bool primary, bool hot);
+    void flatTitle();
+    void flatHangar();
+    void flatControls();
+    void trials();
+    void settings();
+    void exitPrompt();
+    void soundRoom();
+    void audition();
+    void about();
+    void hud();
+    void sidePanels();
+    void projectDisplay();
+    void stats();
+    void workshop();
+    void editor();
+    void confirmation();
+    void backdrop();
+    void fit(float x, float y, float size, float width, std::string_view text, Color color,
+             bool serif = false, bool center = false);
+    void nav(std::string_view text = "");
+    void paintCard(int index, float x, float w);
+    void heading(std::string_view kicker, std::string_view title, std::string_view desc);
+    void sigil(std::string_view key, float x, float y, float size, Color color);
     void combatKey(float x, console::Icon symbol, Action action, std::string_view label, Color accent,
                    bool ready, const std::string &status) {
         constexpr float y = 682, w = 236, h = 96;
@@ -503,7 +913,7 @@ struct PactGame {
             console::meter(draw, 44, 72, 474, 12, 12, boss->hp / boss->maxHp, amber);
         else
             draw.text(44, 87, 22, "Wave " + num(w.wave + 1) + "    /    Score " + num(w.score), brass);
-        if (w.mode == Mode::FirstContact && w.time >= 8 && w.amendments && !w.broken)
+        if (w.canParley())
             button(655, 22, 168, 75, "Parley", Action::Parley);
         if (w.mode != Mode::Training && !w.broken)
             button(837, 22, 206, 75, "Break pact", Action::Break);
@@ -545,9 +955,13 @@ struct PactGame {
                           accent);
             draw.text(x + 85, y + 58, 35, i == 0 ? "Left hand" : "Right hand", accent);
             draw.wrap(x + 24, y + 111, 520, 26,
-                      i == 0 ? (relativeHand ? "Rest your open hand, then move it left, right, forward or back. Hold still to stop."
+                      i == 0 ? (relativeHand ? "Rest your open hand, then move it left, right, forward or "
+                                               "back. Hold still to stop."
                                              : "Pinch the playfield and drag to steer. Release to stop.")
-                             : "Point and pinch to fire or press a combat key. Either hand can select menus.",
+                      : run && run->mode == Mode::FirstContact
+                          ? tr("Auto-fire is on. Point and pinch to aim manually. Either hand can select menus.",
+                               "初戦は自動射撃。指で狙ってつまむと手動照準。メニューはどちらの手でも選べます。")
+                          : "Point and pinch to fire or press a combat key. Either hand can select menus.",
                       ivory);
         }
         std::string_view roomLabel =
@@ -561,7 +975,8 @@ struct PactGame {
         else
             draw.text(443, 550, 25, "Eye input unavailable", muted);
         button(827, 503, 383, 75, mutedAudio ? "Sound / Off" : "Sound / On", Action::Sound);
-        button(56,590,450,66,relativeHand ? "Steering / Hand position" : "Steering / Pinch and drag",Action::Steering);
+        button(56, 590, 450, 66, relativeHand ? "Steering / Hand position" : "Steering / Pinch and drag",
+               Action::Steering);
         if (!feedback.empty())
             draw.wrap(530, 616, 685, 23, feedback, amber);
         else if (eyeSupported)
@@ -569,38 +984,6 @@ struct PactGame {
         button(56, 670, 285, 76, "Back", Action::Back, 0, true);
         if (helpReturn == Screen::Title)
             button(915, 670, 295, 76, "Exit game", Action::Exit);
-    }
-    void hud() {
-        auto &w = *run;
-        draw.rect(20, 16, 329, 77, rgb(9, 23, 30, 230));
-        draw.text(32, 43, 17, sectors[w.stage].name, brass);
-        draw.text(32, 75, 23, "Hull  " + num(int(w.p.hp)) + " / " + num(int(w.p.maxHp)), ivory);
-        draw.text(180, 75, 22, "Nova  " + num(int(w.p.energy)) + "%", mint);
-        button(1158, 16, 104, 54, "Pause", Action::Pause);
-        auto boss = std::find_if(w.enemies.begin(), w.enemies.end(),
-                                 [](const Enemy &e) { return e.type == Type::Boss; });
-        if (boss != w.enemies.end()) {
-            draw.rect(415, 17, 456, 58, rgb(9, 23, 30, 222));
-            draw.text(431, 44, 22, sectors[w.stage].boss, ivory);
-            draw.rect(431, 54, 424, 7, lineColor);
-            draw.rect(431, 54, 424 * std::clamp(boss->hp / boss->maxHp, 0.f, 1.f), 7, brass);
-        }
-        draw.rect(20, 724, 376, 56, rgb(9, 23, 30, 210));
-        draw.text(33, 749, 17,
-                  w.broken             ? "PACT BROKEN"
-                  : w.pactName.empty() ? "TRAINING"
-                                       : w.pactName,
-                  w.broken ? red : mint);
-        draw.text(33, 772, 17, "Score " + num(w.score) + "    /    Wave " + num(w.wave + 1), muted);
-        if (w.mode == Mode::FirstContact && w.time >= 8 && w.amendments && !w.broken)
-            button(412, 721, 134, 59, "Parley", Action::Parley);
-        if (w.mode != Mode::Training && !w.broken)
-            button(555, 721, 145, 59, "Break pact", Action::Break);
-        button(721, 721, 158, 59, "Parry", Action::Parry);
-        button(890, 721, 156, 59, "Dash", Action::Dash);
-        button(1057, 721, 200, 59, "Nova", Action::Nova, 0, w.p.energy >= w.novaCost());
-        if (demo)
-            button(983, 83, 275, 52, "Demo / Take control", Action::TakeControl);
     }
     void render() {
         draw.vertices.clear();
@@ -610,160 +993,105 @@ struct PactGame {
             if (xr) {
                 console::plate(draw, 22, 20, 578, 756, 33, rgb(82, 104, 107));
                 console::plate(draw, 25, 23, 572, 750, 31, rgb(12, 28, 36));
-            } else
-                draw.rect(0, 0, 625, 800, rgb(9, 18, 26, 242));
-            draw.rect(54, 74, 510, 1, lineColor);
-            draw.text(57, 56, 18, "LIVING COVENANT", brass, false, 3.4f);
-            draw.text(53, 231, 132, "NEMESIS", ivory, true, 1);
-            draw.text(53, 347, 132, "PACT", brass, true, 1);
-            draw.text(57, 416, xr ? 29.f : 34.f,
-                      xr ? "Point at the table. Pinch to confirm." : "Negotiate the rules. Fight your deal.",
-                      ivory, !xr);
-            button(57, 474, 487, 70, "Make first contact", Action::First, 0, true);
-            button(57, 560, 487, 67, "Full campaign", Action::Campaign);
-            button(57, 648, 235, 55, "Flight controls", Action::Help);
-            button(309, 648, 235, 55, draw.japanese ? "English" : "日本語", Action::Language);
-            if (best)
-                draw.text(59, 754, 20, "Best score  " + num(best), muted);
-            if (xr)
+                draw.rect(54, 74, 510, 1, lineColor);
+                draw.text(57, 56, 18, "LIVING COVENANT", brass, false, 3.4f);
+                draw.text(53, 210, 126, "NEMESIS", ivory, true, 1);
+                draw.text(53, 322, 126, "PACT", brass, true, 1);
+                if (savedRun)
+                    button(57, 386, 487, 70, "Continue expedition", Action::Continue, 0, true);
+                else
+                    draw.text(57, 416, 29, "Point at the table. Pinch to confirm.", ivory);
+                button(57, 474, 487, 70, "Make first contact", Action::First, 0, !savedRun);
+                button(57, 560, 487, 67, "Full campaign", Action::Campaign);
+                button(57, 648, 235, 55, "Flight controls", Action::Help);
+                button(309, 648, 235, 55, draw.japanese ? "English" : "日本語", Action::Language);
+                if (best)
+                    draw.text(59, 754, 20, "Best score  " + num(best), muted);
                 console::plate(draw, 720, 710, 518, 57, 10, rgb(14, 32, 41));
-            draw.text(746, 748, xr ? 24.f : 21.f, "THE NOTARY  /  VERDIGRIS BASTION", brass, false, 1.4f);
+                draw.text(746, 748, 24, "THE NOTARY  /  VERDIGRIS BASTION", brass, false, 1.4f);
+            } else
+                flatTitle();
         } else if (screen == Screen::Hangar) {
-            chapter("Flight conditions.", "Choose an airframe, a campaign and a difficulty.",
-                    "FULL CAMPAIGN   /   HANGAR");
-            button(57, 282, 551, 68, std::string("Mode    /    ") + modes[mode], Action::Mode);
-            button(57, 365, 551, 68, std::string("Airframe    /    ") + kits[ship], Action::Kit);
-            button(57, 448, 551, 68, std::string("Difficulty    /    ") + levels[level],
-                   Action::Difficulty);
-            button(57, 533, 551, 68,
-                   automatic ? "Aim & fire assist    /    On" : "Aim & fire assist    /    Off",
-                   Action::Aim);
-            constexpr const char *descriptions[]{
-                "Six sectors. Choose your routes, buy relics, and sign a pact before each sector.",
-                "Challenge six bosses with a reinforced starting build.",
-                "Fly the original three-sector campaign.",
-                "Practice movement and reflection against a training turret."};
-            constexpr const char *kitInfo[]{
-                "Balanced hull. Starts with Phase Rail.",
-                "Two less hull. Faster dash recovery. Starts with Mirror Engine.",
-                "Two extra hull. Slower dash recovery. Starts with an Orbital."};
-            draw.wrap(660, 326, 535, 27, descriptions[mode], ivory);
-            draw.wrap(660, 466, 520, 24, kitInfo[ship], muted);
-            button(57, 660, 292, 68, "Launch", Action::Launch, 0, true);
-            button(370, 660, 238, 68, "Back", Action::Back);
-            button(657, 660, 323, 68, "Demo expedition", Action::Demo);
-        } else if (screen == Screen::Controls && xr) {
-            xrControls();
+            flatHangar();
         } else if (screen == Screen::Controls) {
-            chapter(
-                "Flight controls.",
-                "First Contact automatically aims and fires. Move into position and parry incoming fire.",
-                "PILOT HANDBOOK");
-            const char *left[]{"Movement", "Parry / dash", "Nova / break pact", "Renegotiate / pause"};
-            const char *right[]{"WASD or arrows. On touch, drag on the left side.",
-                                "E or right click / Space. Gold bullets can be returned.",
-                                "F / Q. Nova spends energy. Breaking a pact restores hull.",
-                                "R after 8 seconds in First Contact / Esc to pause."};
-            for (int i = 0; i < 4; ++i) {
-                float y = 308 + i * 61;
-                draw.text(59, y, 25, left[i], brass);
-                draw.text(363, y, 23, right[i], ivory);
-            }
-            draw.wrap(59, 581, 1150, 23,
-                      "XR: point at the table and select. Use a stick to move, or hold the left-hand "
-                      "select and drag across the table. The combat buttons work by pointing.",
-                      muted);
-            button(57, 685, 240, 62, "Back", Action::Back, 0, true);
-            button(318, 685, 300, 62, mutedAudio ? "Sound / Off" : "Sound / On", Action::Sound);
-        } else if (screen == Screen::Pause || screen == Screen::Abandon || screen == Screen::Breach) {
-            bool pause = screen == Screen::Pause, breach = screen == Screen::Breach;
-            chapter(pause    ? "Flight paused."
-                    : breach ? "Break your word?"
-                             : "End this run?",
-                    pause    ? "Resume when you are ready."
-                    : breach ? "Clear hostile fire, restore one hull and lose the signed effects. Enemy "
-                               "attack rate rises."
-                             : "Current flight progress will be lost.",
-                    "FLIGHT CONTROL");
-            if (pause) {
-                button(58, 298, 375, 71, "Resume", Action::Resume, 0, true);
-                button(58, 388, 375, 71, "Flight controls", Action::Help);
-                button(58, 478, 375, 71, "End run", Action::End);
-            } else {
-                button(58, 300, 355, 70, "Back", Action::Back, 0, true);
-                button(435, 300, 355, 70, breach ? "Break pact" : "End run",
-                       breach ? Action::ConfirmBreak : Action::ConfirmEnd);
-            }
+            if (xr)
+                xrControls();
+            else
+                flatControls();
+        } else if (screen == Screen::Trials) {
+            trials();
+        } else if (screen == Screen::Settings) {
+            settings();
+        } else if (screen == Screen::SoundRoom) {
+            soundRoom();
+        } else if (screen == Screen::Quit) {
+            exitPrompt();
+        } else if (screen == Screen::Privacy || screen == Screen::Credits) {
+            about();
         } else if (screen == Screen::Shop) {
-            chapter("Relics & field repair.", "Salvage available: " + num(run->credits) + " credits.",
-                    "EXPEDITION   /   WORKSHOP");
-            for (int i = 0; i < int(run->shop.size()); ++i) {
-                auto &c = run->shop[i];
-                float y = 274 + i * 94;
-                button(58, y, 375, 75, c.title, Action::Buy, i);
-                draw.text(455, y + 28, 22, c.price, brass);
-                draw.wrap(455, y + 57, 735, 21, c.benefit, ivory);
-            }
-            button(58, 580, 372, 61, "Repair 2 hull / 35 cr", Action::Repair);
-            button(58, 690, 194, 61, "Back", Action::Back, 0, true);
-            draw.text(459, 625, 22, feedback, brass);
+            workshop();
         } else if (screen == Screen::Terms) {
-            chapter("Write the clauses.",
-                    "Choose a sanctuary, bullet speed, reflection strength and the price you will pay.",
-                    "FIRST CONTACT   /   LOCAL RULES");
-            button(58, 285, 551, 66, std::string("Sanctuary    /    ") + shields[int(draft.shield)],
-                   Action::Shield);
-            button(58, 366, 551, 66, draft.slow ? "Bullets    /    28% slower" : "Bullets    /    Normal",
-                   Action::Slow);
-            button(58, 447, 551, 66,
-                   draft.charged ? "Reflection    /    x1.8" : "Reflection    /    Normal",
-                   Action::Charged);
-            button(58, 528, 551, 66, std::string("Price    /    ") + prices[int(draft.price)],
-                   Action::Price);
-            draw.wrap(662, 338, 500, 25,
-                      "A sanctuary erases enemy bullets that cross its boundary. Dash through laser fire.",
-                      ivory);
-            draw.wrap(662, 477, 500, 22,
-                      "Pair stronger benefits with reinforcements or double incoming damage.", brass);
-            draw.wrap(662, 566, 500, 21, feedback, red);
-            button(58, 676, 335, 68, "Sign & enter combat", Action::CustomSign, 0, true);
-            button(413, 676, 196, 68, "Back", Action::Back);
+            editor();
+        } else if (screen != Screen::Run) {
+            confirmation();
         } else if (run->phase == Phase::Combat) {
-            arena(draw, run.get(),
-                  run->mode == Mode::FirstContact ? Airframe::Vanguard : static_cast<Airframe>(ship), clock,
-                  xr);
+            arena(draw, run.get(), run->currentAirframe(), clock, xr);
             if (xr)
                 xrHud();
-            else
+            else {
+                sidePanels();
                 hud();
-        } else if (run->phase == Phase::Dead || run->phase == Phase::Won) {
-            int last = run->mode == Mode::Classic ? 2 : 5;
-            chapter(run->phase == Phase::Won ? "Covenant fulfilled." : "Signal lost.",
-                    sectors[std::clamp(run->stage, 0, last)].name, "FLIGHT RECORDER");
-            draw.text(56, 345, 92, num(run->score), ivory, true);
-            draw.text(60, 393, 22, "FINAL SCORE", brass, false, 2);
-            draw.text(60, 474, 27,
-                      "Kills  " + num(run->kills) + "      Bosses  " + num(run->bossKills) +
-                          "      Parries  " + num(run->parries),
-                      ivory);
-            draw.text(60, 529, 25,
-                      "Sanctuary interceptions  " + num(run->shielded) + "      Reflected damage  " +
-                          num(int(run->reflectedDamage)),
-                      muted);
-            draw.text(60, 584, 23, run->broken ? "Pact broken" : run->pactName, brass);
-            button(58, 681, 288, 65, "Try again", Action::Retry, 0, true);
-            button(373, 681, 254, 65, "Main menu", Action::Home);
-        } else
+            }
+        } else if (run->phase == Phase::Dead || run->phase == Phase::Won)
+            stats();
+        else
             cards();
+        // Keep status text off the combat controls. The same message stays
+        // visible in pause, results and menus until the write succeeds.
+        if (!inCombat() && !xr) {
+            const char *status = nullptr;
+            if (profile.empty() && unreadablePilot)
+                status = tr("Saves offline. Restore access and restart.",
+                            "保存先を確認し、ゲームを再起動してください。");
+            else if ((checkpointError || unreadableCheckpoint) &&
+                     (unreadablePilot || profileResult == PilotWrite::Failed))
+                status = tr("Cannot save pilot or expedition.", "記録と遠征を保存できません。");
+            else if (checkpointError)
+                status = tr("Expedition not saved. Check storage.",
+                            "遠征を保存できません。空き容量を確認してください。");
+            else if (unreadableCheckpoint)
+                status = tr("Cannot read expedition. Restart or replace it.",
+                            "遠征を読み込めません。再起動するか上書きしてください。");
+            else if (unreadablePilot)
+                status = tr("Cannot read pilot. Records will not be saved.",
+                            "記録を読み込めません。記録の保存を停止中です。");
+            else if (profileResult == PilotWrite::Failed)
+                status = tr("Settings and records not saved. Check storage.",
+                            "設定と記録を保存できません。空き容量を確認してください。");
+            else if (profileResult == PilotWrite::PrimaryOnly)
+                status =
+                    tr("Pilot saved. Backup unavailable.", "記録を保存しました。予備の保存に失敗しました。");
+            else if (clock < recoveryNoticeUntil)
+                status = tr("Pilot restored from backup.", "予備の保存データから記録を復元しました。");
+            if (status) {
+                draw.rect(576, 768, 695, 32, rgb(8, 17, 25));
+                fit(586, 792, largeText ? 24.f : 21.f, 675, status,
+                    unreadablePilot || checkpointError || unreadableCheckpoint || profileResult == PilotWrite::Failed
+                        ? red
+                        : brass,
+                    false, true);
+            }
+        }
         if (xr) {
             if (inCombat() && input.followHand) {
-                const float x = std::clamp(input.targetX,pilotMinX,pilotMaxX);
-                const float y = std::clamp(input.targetY,pilotMinY,pilotMaxY);
-                if (std::hypot(x-run->p.x,y-run->p.y)>16) {
-                    draw.line(run->p.x,run->p.y,x,y,2,rgb(87,160,183),2);
-                    draw.ring(x,y,10,2.5f,rgb(133,216,251),3,4);
+                const float x = std::clamp(input.targetX, pilotMinX, pilotMaxX);
+                const float y = std::clamp(input.targetY, pilotMinY, pilotMaxY);
+                if (std::hypot(x - run->p.x, y - run->p.y) > 16) {
+                    draw.line(run->p.x, run->p.y, x, y, 2, rgb(87, 160, 183), 2);
+                    draw.ring(x, y, 10, 2.5f, rgb(133, 216, 251), 3, 4);
                 }
-            } else if (leftX >= 0 && leftY >= 0 && (inCombat() || std::hypot(leftX - hoverX, leftY - hoverY) > 23))
+            } else if (leftX >= 0 && leftY >= 0 &&
+                       (inCombat() || std::hypot(leftX - hoverX, leftY - hoverY) > 23))
                 console::leftPointer(draw, leftX, leftY, input.mx, input.my);
             const bool targetHud = inCombat() && uiX >= 0 && uiY >= 0;
             const float x = targetHud ? uiX : hoverX, y = targetHud ? uiY : hoverY;
@@ -774,33 +1102,77 @@ struct PactGame {
             if (x >= 0 && y >= 0)
                 console::pointer(draw, x, y, hit(x, y) >= 0,
                                  std::clamp(1.f - (clock - pressTime) * 5.f, 0.f, 1.f));
-        } else if (hoverX >= 0 && hoverY >= 0) {
+        } else if (device == Device::Keyboard && hoverX >= 0 && hoverY >= 0 && inCombat() && !automatic) {
             draw.ring(hoverX, hoverY, 8, 1.8f, ivory, PACT_UI_Z, 20);
             draw.disc(hoverX, hoverY, 1.6f, mint);
+        }
+        if (side && !xr) {
+            if (!inCombat())
+                sidePanels();
+            projectDisplay();
         }
         dirty = false;
     }
     void event(std::string_view name, float x, float y) {
+        if (!std::isfinite(x) || !std::isfinite(y))
+            return;
+        if (name == "audio-lost" || name == "audio-ready") {
+            hostAudioBlocked = name == "audio-lost";
+            if (hostAudioBlocked) {
+                previewEvent = 0;
+                previewRemaining = 0;
+                audio.update(run.get(), true, false, true);
+            }
+            return;
+        }
+        if (name == "touch" || name == "pad" || name == "keyboard") {
+            Device next = name == "pad" ? Device::Pad : name == "touch" ? Device::Touch : Device::Keyboard;
+            if (device != next) {
+                device = next;
+                if (!xr)
+                    hoverX = hoverY = -1;
+                aimStickX = aimStickY = 0;
+                dirty = true;
+            }
+            return;
+        }
+        if (name == "aim-stick") {
+            aimStickX = std::clamp(x, -1.f, 1.f);
+            aimStickY = std::clamp(y, -1.f, 1.f);
+            return;
+        }
+        if (name == "foreground" || name == "click" || name == "accept" || name == "pause" ||
+            name == "back" || name == "xr-ui-click")
+            suspended = false;
+        if (name == "foreground")
+            return;
         if (name == "xr-steer-lost") {
-            if (input.followHand && inCombat() && run->p.dash<=0) run->p.vx=run->p.vy=0;
-            input.followHand=false;
+            if (input.followHand && inCombat() && run->p.dash <= 0)
+                run->p.vx = run->p.vy = 0;
+            input.followHand = false;
             return;
         }
         if (name == "xr-steer-offset") {
             if (xr && relativeHand && inCombat() && !demo && std::isfinite(x) && std::isfinite(y)) {
-                if (!input.followHand) { originX=run->p.x; originY=run->p.y; }
-                input.followHand=true;
-                input.targetX=originX+x*arenaWidth;
-                input.targetY=originY+y*arenaHeight;
+                if (!input.followHand) {
+                    originX = run->p.x;
+                    originY = run->p.y;
+                }
+                input.followHand = true;
+                input.targetX = originX + x * arenaWidth;
+                input.targetY = originY + y * arenaHeight;
             }
             return;
         }
         if (name == "suspend") {
-            fire = false;
-            input = Input{};
+            silenceInputs();
+            retrySave();
+            previewEvent = 0;
+            previewRemaining = 0;
+            suspended = true;
             hoverX = hoverY = leftX = leftY = rightX = rightY = uiX = uiY = -1;
-            audio.update(run.get(), true);
-            if (screen == Screen::Run)
+            audio.update(run.get(), mutedAudio, false, true);
+            if (screen == Screen::Run && run->phase != Phase::Dead && run->phase != Phase::Won)
                 enter(Screen::Pause);
             return;
         }
@@ -823,7 +1195,7 @@ struct PactGame {
                 if (dirty)
                     render();
                 int id = hit(uiX, uiY);
-                if (id >= 0) {
+                if (id >= 0 && canPress(buttons[id])) {
                     pressTime = clock;
                     pressX = uiX;
                     pressY = uiY;
@@ -843,28 +1215,39 @@ struct PactGame {
             return;
         }
         if (name == "aim" || name == "click") {
-            hoverX = x * 1280;
-            hoverY = y * 800;
-            if (x >= 0 && y >= 0) {
-                input.aimX = hoverX;
-                input.aimY = hoverY;
+            const float px = arenaX(x), py = y * 800;
+            if (name == "aim") {
+                hoverX = px;
+                hoverY = py;
+                if (x >= 0 && y >= 0) {
+                    input.aimX = std::clamp(px, 0.f, 1280.f);
+                    input.aimY = py;
+                }
             }
             if (dirty)
                 render();
-            int id = hit(hoverX, hoverY);
+            int id = hit(px, py);
             if (id >= 0) {
                 focus = id;
-                if (name == "click") {
+                dirty = true;
+                if (name == "click" && canPress(buttons[id])) {
                     pressTime = clock;
-                    pressX = hoverX;
-                    pressY = hoverY;
+                    pressX = px;
+                    pressY = py;
                     auto b = buttons[id];
                     use(b.action, b.index);
                 }
             }
             return;
         }
-        if (name == "back" || name == "pause") {
+        if (name == "pause") {
+            if (screen == Screen::Pause)
+                resumeFlight();
+            else if (screen == Screen::Run && run->phase != Phase::Dead && run->phase != Phase::Won)
+                enter(Screen::Pause);
+            return;
+        }
+        if (name == "back") {
             back();
             return;
         }
@@ -886,34 +1269,77 @@ struct PactGame {
         const int n = int(buttons.size());
         if (!n)
             return;
-        if (name == "up" || name == "left")
-            focus = (focus + n - 1) % n;
-        if (name == "down" || name == "right")
-            focus = (focus + 1) % n;
+        const bool isCard = screen == Screen::Run && run && !run->choices.empty();
+        const int cardCount = isCard ? int(run->choices.size()) : 0;
+        auto confirmationIndex = [&] {
+            return cardCount + int(run->phase == Phase::Parley && run->canChoose(selected));
+        };
+        if (focus >= n)
+            focus = 0;
+        if (isCard && (name == "left" || name == "right") && focus < int(run->choices.size())) {
+            const int count = int(run->choices.size());
+            focus = (focus + (name == "left" ? count - 1 : 1)) % count;
+            selected = focus;
+        } else if (isCard && name == "down" && focus < int(run->choices.size())) {
+            selected = focus;
+            focus = confirmationIndex();
+        } else if (isCard && name == "up" && focus >= cardCount && buttons[focus].action != Action::Pause) {
+            focus = selected;
+        } else if (!xr && (name == "up" || name == "left" || name == "down" || name == "right")) {
+            focus = adjacent(name);
+            if (isCard && focus < cardCount)
+                focus = selected;
+        } else if (name == "up" || name == "left" || name == "down" || name == "right") {
+            const int step = (name == "up" || name == "left") ? n - 1 : 1;
+            for (int remaining = n; remaining > 0; --remaining) {
+                focus = (focus + step) % n;
+                if (buttons[focus].enabled)
+                    break;
+            }
+        }
+        if (screen == Screen::Trials && focus < 6)
+            trialBoss = focus;
         if (name == "accept") {
             const auto b = buttons[focus % n];
-            use(b.action, b.index);
+            if (canPress(b)) {
+                use(b.action, b.index);
+                if (b.action == Action::Select)
+                    focus = confirmationIndex();
+                if (b.action == Action::TrialBoss)
+                    focus = 8;
+            }
         }
         dirty = true;
     }
     void update(float dt) {
         dt = std::clamp(dt, 0.f, .16f);
+        advanceDecisionClock(dt);
         clock += dt;
-        if (screen == Screen::Run) {
+        if (screen == Screen::Run && countdown > 0) {
+            countdown = std::max(0.f, countdown - dt);
+            input.parry = input.dash = input.nova = false;
+        } else if (screen == Screen::Run) {
             if (run->phase == Phase::Combat) {
                 constexpr float step = 1.f / 120.f;
                 accumulator += dt;
                 while (accumulator + .00000001f >= step && run->phase == Phase::Combat) {
-                    input.autoAim =
-                        (automatic || run->mode == Mode::FirstContact) && !(xr && fire && hoverX >= 0);
+                    bool directional = pad() && (aimStickX != 0 || aimStickY != 0);
+                    if (directional) {
+                        input.aimX = run->p.x + aimStickX * 500;
+                        input.aimY = run->p.y + aimStickY * 500;
+                    }
+                    input.autoAim = (automatic || run->mode == Mode::FirstContact) && !directional &&
+                                    !(xr && fire && hoverX >= 0);
                     input.shoot = input.autoAim || fire;
-                    const float oldX=run->p.x, oldY=run->p.y;
+                    const float oldX = run->p.x, oldY = run->p.y;
                     run->step(step, demo ? demoInput(*run) : input);
-                    if (input.followHand && run->p.dash>0) {
+                    if (input.followHand && run->p.dash > 0) {
                         // A dash moves the flight origin with the pilot. A stationary hand
                         // therefore holds the new position instead of undoing the dodge.
-                        originX += run->p.x-oldX; originY += run->p.y-oldY;
-                        input.targetX += run->p.x-oldX; input.targetY += run->p.y-oldY;
+                        originX += run->p.x - oldX;
+                        originY += run->p.y - oldY;
+                        input.targetX += run->p.x - oldX;
+                        input.targetY += run->p.y - oldY;
                     }
                     accumulator -= step;
                     input.parry = input.dash = input.nova = input.breach = false;
@@ -929,10 +1355,30 @@ struct PactGame {
                     phaseChange();
             }
         }
-        audio.update(run.get(), mutedAudio || screen == Screen::Pause || screen == Screen::Abandon);
+        audio.setVolumes(volume[0] * .1f, volume[1] * .1f, volume[2] * .1f);
+        const bool paused = hostAudioBlocked || suspended || screen == Screen::Pause || screen == Screen::Abandon ||
+                            (run && (screen == Screen::Controls || screen == Screen::Settings ||
+                                     screen == Screen::Privacy || screen == Screen::Credits));
+        if (screen == Screen::SoundRoom) {
+            const bool silent = hostAudioBlocked || suspended || mutedAudio;
+            if (!silent)
+                musicTime += dt;
+            if (silent || !volume[0] || !volume[2]) {
+                previewRemaining = 0;
+                previewEvent = 0;
+            }
+            const float warning = effectIndex == 0 ? previewRemaining : 0;
+            audio.listen({cue, variation % 3, variation == 3, previewMusic, previewEvent, warning},
+                         silent);
+            previewEvent = 0;
+            previewRemaining = std::max(0.f, previewRemaining - dt);
+        } else
+            audio.update(run.get(), mutedAudio, screen == Screen::Hangar || screen == Screen::Trials, paused);
         render();
     }
 };
+#include "flight_ui.inl"
+#include "sound_room.inl"
 extern "C" {
 PactGame *pact_game_create() {
     auto *g = new PactGame;
@@ -943,10 +1389,24 @@ void pact_game_configure(PactGame *g, const char *folder, const char *lang) {
     if (g)
         g->configure(folder, lang);
 }
+void pact_game_set_privacy_link_enabled(PactGame *g, bool enabled) {
+    if (!g)
+        return;
+    g->privacyLinkEnabled = enabled;
+    g->privacyLinkRequested = false;
+    g->dirty = true;
+}
+bool pact_game_take_privacy_link_request(PactGame *g) {
+    if (!g || !g->privacyLinkEnabled || !g->privacyLinkRequested)
+        return false;
+    g->privacyLinkRequested = false;
+    return true;
+}
 void pact_game_configure_xr(PactGame *g, bool passthrough, bool opaque, bool gaze) {
     if (!g)
         return;
     g->xr = true;
+    g->side = 0;
     g->roomSupported = passthrough;
     g->opaqueSupported = opaque;
     g->eyeSupported = gaze;
@@ -954,19 +1414,85 @@ void pact_game_configure_xr(PactGame *g, bool passthrough, bool opaque, bool gaz
         g->eye = false;
     g->dirty = true;
 }
-bool pact_game_in_combat(const PactGame *g) { return g && g->inCombat(); }
+void pact_game_set_display_size(PactGame *g, int width, int height) {
+    if (!g || g->xr || width <= 0 || height <= 0)
+        return;
+    // Quantize wide layouts in pairs of display pixels so the arena stays centred.
+    const int side = int(std::clamp(int64_t(width) * 400 / height - 640, int64_t(0), int64_t(544)));
+    if (side == g->side)
+        return;
+    g->side = side;
+    g->hoverX = g->hoverY = g->pressX = g->pressY = -1;
+    g->pressTime = -1;
+    g->dirty = true;
+}
+bool pact_game_in_combat(const PactGame *g) {
+    return g && g->inCombat();
+}
+bool pact_game_audio_requested(const PactGame *g) {
+    return g && !g->mutedAudio && g->volume[0] > 0 && (g->volume[1] > 0 || g->volume[2] > 0);
+}
+bool pact_game_left_handed(const PactGame *g) {
+    return g && g->leftHanded;
+}
+uint32_t pact_game_button_count(PactGame *g) {
+    if (!g)
+        return 0;
+    if (g->dirty)
+        g->render();
+    return uint32_t(g->buttons.size());
+}
+uint32_t pact_game_button_id(PactGame *g, uint32_t i) {
+    if (i >= pact_game_button_count(g))
+        return 0;
+    const auto &b = g->buttons[i];
+    if (!b.enabled)
+        return 0;
+    const uint32_t phase = g->run ? uint32_t(g->run->phase) : 0u;
+    return ((uint32_t(g->screen) + 1u) << 24) | (phase << 20) | ((uint32_t(b.action) + 1u) << 12) |
+           (uint32_t(b.index) + 1u);
+}
+bool pact_game_button_focused(PactGame *g, uint32_t i) {
+    return i < pact_game_button_count(g) && g->buttons[i].enabled && !g->inCombat() && int(i) == g->focus;
+}
+bool pact_game_button_selected(PactGame *g, uint32_t i) {
+    if (i >= pact_game_button_count(g))
+        return false;
+    const auto &b = g->buttons[i];
+    return b.enabled && ((b.action == Action::Select && b.index == g->selected) ||
+                         (b.action == Action::TrialBoss && b.index == g->trialBoss));
+}
+bool pact_game_button(PactGame *g, uint32_t i, float *x, float *y, float *w, float *h, char *utf8,
+                      uint32_t capacity) {
+    if (!g || !x || !y || !w || !h || !utf8 || !capacity || i >= pact_game_button_count(g))
+        return false;
+    const auto &b = g->buttons[i];
+    auto label = g->draw.japanese ? localJapanese(b.name) : b.name;
+    if (label.empty() || label.size() >= capacity || !b.enabled)
+        return false;
+    *x = b.x + g->side;
+    *y = b.y;
+    *w = b.w;
+    *h = b.h;
+    std::memcpy(utf8, label.c_str(), label.size() + 1);
+    return true;
+}
 bool pact_game_is_button(PactGame *g, float u, float v) {
     if (!g || u < 0 || u > 1 || v < 0 || v > 1)
         return false;
     if (g->dirty)
         g->render();
-    return g->hit(u * 1280, v * 800) >= 0;
+    return g->hit(g->arenaX(u), v * 800) >= 0;
 }
 bool pact_game_wants_room(const PactGame *g) {
     return g && g->roomSupported && (g->room || !g->opaqueSupported);
 }
-bool pact_game_wants_ui_gaze(const PactGame *g) { return g && g->eye && g->eyeSupported; }
-bool pact_game_uses_relative_hand(const PactGame *g) { return g && g->xr && g->relativeHand; }
+bool pact_game_wants_ui_gaze(const PactGame *g) {
+    return g && g->eye && g->eyeSupported;
+}
+bool pact_game_uses_relative_hand(const PactGame *g) {
+    return g && g->xr && g->relativeHand;
+}
 bool pact_game_take_gaze_request(PactGame *g) {
     if (!g || !g->requestEye)
         return false;
@@ -980,15 +1506,23 @@ void pact_game_gaze_permission(PactGame *g, bool granted) {
     g->feedback = granted ? "" : "Eye access is off. Point with either hand.";
     g->dirty = true;
 }
-void pact_game_destroy(PactGame *g) { delete g; }
+void pact_game_destroy(PactGame *g) {
+    if (g)
+        g->retrySave();
+    delete g;
+}
 const PactVertex *pact_game_vertices(PactGame *g, uint32_t *count) {
     if (g->dirty)
         g->render();
     *count = uint32_t(g->draw.vertices.size());
     return g->draw.vertices.data();
 }
-int pact_game_width(PactGame *) { return 1280; }
-int pact_game_height(PactGame *) { return 800; }
+int pact_game_width(PactGame *g) {
+    return g ? g->canvasWidth() : 1280;
+}
+int pact_game_height(PactGame *) {
+    return 800;
+}
 void pact_game_event(PactGame *g, const char *action, float x, float y) {
     if (g && action)
         g->event(action, x, y);
@@ -997,5 +1531,7 @@ void pact_game_update(PactGame *g, float dt) {
     if (g)
         g->update(dt);
 }
-bool pact_game_wants_exit(const PactGame *g) { return g && g->quit; }
+bool pact_game_wants_exit(const PactGame *g) {
+    return g && g->quit;
+}
 }

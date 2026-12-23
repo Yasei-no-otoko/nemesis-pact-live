@@ -1,0 +1,33 @@
+#include <windows.h>
+101 ICON "AppIcon.ico"
+
+1 VERSIONINFO
+ FILEVERSION 1,4,0,0
+ PRODUCTVERSION 1,4,0,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "NEMESIS PACT\0"
+            VALUE "FileVersion", "1.4.0.0\0"
+            VALUE "InternalName", "NEMESIS-PACT\0"
+            VALUE "OriginalFilename", "NEMESIS-PACT.exe\0"
+            VALUE "ProductName", "NEMESIS PACT\0"
+            VALUE "ProductVersion", "1.4.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

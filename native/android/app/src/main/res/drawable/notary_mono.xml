@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The six nibs and the N need open counters at small launcher sizes. -->
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M54,22 L60,35 67,39 82,38 73,50 73,58 82,70 67,69 60,73 54,86 48,73 41,69 26,70 35,58 35,50 26,38 41,39 48,35Z
+            M54,35 L70.45,44.5 70.45,63.5 54,73 37.55,63.5 37.55,44.5Z
+            M54,38.8 L67.16,46.4 67.16,61.6 54,69.2 40.84,61.6 40.84,46.4Z
+            M47,61.5 V46.5 H50.8 L57.3,55.25 V46.5 H61 V61.5 H57.5 L50.7,52.1 V61.5Z" />
+</vector>

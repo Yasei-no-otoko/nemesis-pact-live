@@ -338,6 +338,8 @@ bool PactPresenter::xrFrame(const FrameData &game) {
                 resetInput();
                 input("suspend");
             }
+            if (state != XR_SESSION_STATE_FOCUSED && next == XR_SESSION_STATE_FOCUSED)
+                input("foreground");
             state = next;
             if (state == XR_SESSION_STATE_READY && !running) {
                 XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};

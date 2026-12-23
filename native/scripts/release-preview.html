@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<link rel="icon" type="image/png" href="StoreArt/steam-shortcut.png">
+<title>NEMESIS PACT ｜ プレイガイドと確認用ビルド</title>
+<style>
+:root{--bg:#07151c;--surface:#0c202a;--line:#29444b;--ink:#f4efdf;--muted:#acc4c7;--gold:#ecc88b;--mint:#98ebcf;--book:Georgia,'Yu Mincho','Hiragino Mincho ProN',serif}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 78% 0,#103036 0%,transparent 42%),var(--bg);color:var(--ink);font:16px/1.8 'Yu Gothic UI','Hiragino Kaku Gothic ProN','Meiryo',sans-serif;letter-spacing:.025em}
+main,header,footer{margin:auto;width:min(1460px,91%)}
+header,footer,.row{display:flex;justify-content:space-between;gap:18px;align-items:center}
+header{padding:22px 0;border-bottom:1px solid var(--line)}
+header strong{font-family:var(--book);font-weight:400;letter-spacing:.19em;font-size:21px}
+header strong:before,.eyebrow:before{content:"";display:inline-block;width:8px;height:8px;background:var(--gold);transform:rotate(45deg);margin-right:16px;vertical-align:middle}
+nav{display:flex;gap:clamp(16px,2.4vw,40px);align-items:center}
+a,button{color:var(--mint);font:inherit;text-underline-offset:5px}
+nav a,.jump{text-decoration:none}
+nav a{font-size:14px;color:var(--muted)}
+a:hover,button:hover{color:#fff}
+:focus-visible{outline:3px solid var(--gold);outline-offset:4px}
+img,video,audio{display:block;width:100%;height:auto}
+video{background:#051019;aspect-ratio:16/9;outline:1px solid #355359}
+h1,h2,h3,p,figure{margin:0}
+h1,h2{font-family:var(--book);font-weight:500;line-height:1.45}
+h1{font-size:clamp(28px,2.65vw,46px);letter-spacing:.055em;margin:14px 0 18px}
+h2{font-size:clamp(24px,2.25vw,36px)}
+h3{font-size:18px;font-weight:600;line-height:1.6}
+p{color:var(--muted)}
+.eyebrow{color:var(--gold);text-transform:uppercase;letter-spacing:.15em;font-size:13px;font-weight:600}
+.hero{display:grid;grid-template-columns:minmax(0,1.74fr) minmax(306px,1fr);gap:clamp(28px,3vw,62px);align-items:center;padding:clamp(34px,4vw,66px) 0}
+.intro p{max-width:31em}
+.intro .small{margin-top:11px}
+.small,.caption,.small a{font-size:14px;color:var(--muted)}
+.caption{margin-top:14px;line-height:1.6;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.lang{display:flex;gap:10px;align-items:center}
+button{background:none;cursor:pointer;border:1px solid var(--line);color:var(--muted);padding:7px 14px}
+button[aria-pressed="true"]{color:var(--mint);border-color:var(--mint);background:#163633}
+button:hover{border-color:var(--ink)}
+.primary{background:var(--mint);color:#061b1c;display:flex;margin-top:24px;padding:15px 22px;gap:15px;align-items:center;justify-content:space-between;text-decoration:none;font-weight:700;clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px)}
+.primary:hover,.primary:focus-visible{background:#fff1c7;color:#091a22}
+.primary span{font-size:.84em;font-weight:500}
+.band{border-top:1px solid var(--line);padding:clamp(34px,4vw,58px) 0}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(24px,4vw,68px);margin-top:28px}
+.three h3{margin:16px 0 8px;color:var(--gold)}
+.three p{font-size:15px}
+.shot{padding:0;display:block;border-color:#426069;width:100%}
+.shot img{aspect-ratio:16/9;object-fit:cover}
+.shot:hover{border-color:var(--mint)}
+.half{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:clamp(32px,5vw,80px)}
+.half p{margin:12px 0 20px}
+audio{height:46px}
+.player{min-width:0}
+.tracklist{display:grid;grid-template-columns:46px minmax(0,1fr) 46px;gap:8px;margin:16px 0 12px}
+.tracklist button{padding:0;min-height:46px;font-size:20px}
+.tracklist select{font:inherit;color:var(--ink);border:1px solid #456169;background:#0d252d;padding:8px;min-width:0;width:100%;cursor:pointer}
+.listen{grid-column:1/-1;border-top:1px solid var(--line);padding-top:22px}
+.listen .row{flex-wrap:wrap;gap:12px}
+.listen label{display:flex;align-items:center;gap:10px}
+input[type=range]{accent-color:var(--mint);width:125px;cursor:pointer}
+.bank{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.bank button{display:flex;gap:10px;align-items:center;min-height:49px;padding:7px 12px;color:var(--ink);text-align:left;line-height:1.45;font-size:15px}
+.bank button span{font-family:Georgia,serif;font-size:13px;color:var(--gold)}
+.bank button.playing{background:#163633;border-color:var(--mint);color:var(--mint)}
+.bank button:nth-child(-n+2) span{color:#ff97b7}
+.bank button:last-child{justify-content:center;color:var(--mint)}
+.bank button:disabled{opacity:.45;cursor:default}
+.half .note{font-size:14px;margin:10px 0}
+@media(max-width:1200px){.bank{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:750px){.bank{grid-template-columns:repeat(3,minmax(0,1fr))}.bank button{padding:6px 8px;gap:6px}}
+@media(max-width:510px){.bank{grid-template-columns:repeat(2,minmax(0,1fr))}.bank button{font-size:14px}.tracklist select{font-size:14px}}
+.links{display:flex;gap:10px 20px;flex-wrap:wrap;margin-top:14px}
+.block{border-bottom:1px solid var(--line);padding:16px 0}
+.block:first-child{border-top:1px solid var(--line)}
+.block p{margin:2px 0 0;font-size:14px}
+.block a{font-size:17px;font-weight:600;text-decoration:none}
+.block a::after,.jump::after{content:" ↗";color:var(--gold)}
+footer{border-top:1px solid var(--line);padding:28px 0 48px;color:var(--muted);font-size:14px}
+dialog{background:#07151c;color:var(--ink);max-height:96vh;width:min(96vw,160vh);border:1px solid var(--line);padding:10px}
+dialog::backdrop{background:#030b10ef}
+dialog img{max-height:calc(96vh - 110px);object-fit:contain}
+dialog .row{margin-top:9px}
+dialog .row span{text-align:center;flex:1}
+dialog button{flex-shrink:0;min-width:44px}
+dialog a{font-size:14px}
+@media(max-width:1000px){
+ .hero{grid-template-columns:minmax(0,1.38fr) 300px}.intro p{font-size:15px}.caption{font-size:13px}
+ .hero{gap:26px}.three{gap:18px}.half{gap:28px}
+}
+@media(max-width:800px){
+ .hero,.half,.three{grid-template-columns:1fr}.intro p{max-width:100%}.three{gap:32px}
+ .hero{gap:28px;padding-top:24px}.caption{gap:8px}
+ h1{font-size:clamp(31px,6vw,40px)}.half{gap:25px}.three h3{margin-top:12px}
+ header strong{font-size:17px}header{padding:16px 0}nav a:first-child{display:none}
+ .lang{gap:6px}button{padding:8px 12px}.row{gap:10px}
+ footer{align-items:flex-start;flex-direction:column}
+}
+@media(max-width:500px){nav a:nth-child(2){display:none}header strong{font-size:16px}.row{flex-wrap:wrap}dialog .row{gap:5px}dialog .row span{min-width:115px;font-size:13px}dialog a{display:none}dialog button{padding:8px}.primary{font-size:15px}.lang{font-size:14px}.small{font-size:13px}}
+summary{color:var(--mint);cursor:pointer;min-height:44px;line-height:2}
+#storeproof summary{font-size:clamp(20px,2.4vw,30px);color:var(--ink)}
+#storeproof summary::marker{color:var(--gold);font-size:.74em}
+#storeproof .links{margin:12px 0 24px;align-items:center}
+#storeproof .primary{margin-top:0}
+.artgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px clamp(12px,2vw,30px);margin-top:26px}
+.artgrid a{font-size:15px;text-decoration:none;line-height:1.45}
+.artgrid img{width:100%;height:clamp(150px,14vw,216px);object-fit:contain;background:#0b202a;margin-bottom:12px}
+.artgrid a:hover img{outline:1px solid var(--mint)}
+.artgrid small{display:block;margin-top:4px;letter-spacing:.04em;color:var(--muted)}
+@media(max-width:1000px){.artgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:730px){.artgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.artgrid a{font-size:14px}.artgrid img{height:clamp(102px,29vw,160px)}}
+</style>
+</head>
+<body>
+<header>
+<strong>NEMESIS PACT</strong>
+<nav aria-label="ページ内"><a href="#play">遊び方</a><a href="#music">サウンド</a><a href="#builds">配布物へ ↓</a></nav>
+</header>
+<main>
+<section class="hero" aria-label="NEMESIS PACT">
+<figure>
+<video id="film" controls playsinline preload="metadata" poster="StoreArt/steam-main.png" src="Media/NEMESIS-PACT-Preview-ja.mp4" aria-label="日本語版のプレイ映像"></video>
+<figcaption class="caption"><span>自動操縦で約33秒。聖域を動かす瞬間に注目。</span><a id="openFilm" href="Media/NEMESIS-PACT-Preview-ja.mp4">MP4を開く</a></figcaption>
+</figure>
+<div class="intro">
+<div class="eyebrow">確認用ビルド　v@@VERSION@@</div>
+<h1>敵と契約し、<br>弾幕を味方に。</h1>
+<p>弾を遅くすれば、数が増える。反射を強くすれば、自分の弾が弱くなる。敵の出方を見て、ボスごとに一度だけ契約を書き換えよう。</p>
+<a class="primary" href="Packages/NEMESIS-PACT-@@VERSION@@-Windows.zip" download>Windows版を入手<span>x64　ZIP ↓</span></a>
+<p class="small">展開して NEMESIS-PACT.exe を起動。Vulkan対応GPUが必要です。</p>
+<div class="links"><a href="#builds" class="jump">Android・iOS</a><a id="handbook" class="jump" href="Manual/NEMESIS-PACT-Manual-ja.pdf" download>図解ガイド PDF</a></div>
+</div>
+</section>
+<section class="band" id="play">
+<div class="row"><h2>最初の一戦</h2>
+<div class="lang" role="group" aria-label="映像と画像の言語"><span class="small">映像と画像</span>
+<button id="ja" aria-pressed="true">日本語</button><button id="en" aria-pressed="false">English</button></div></div>
+<div class="three">
+<article><button class="shot" data-shot="first-choices"><img src="Gallery/ja/first-choices.png" alt="公証人が提示する契約を拡大"></button>
+<h3>01　代償を確かめて署名する</h3><p>「初めての交渉」では自動で狙い、射撃する。左の聖域を選んだら、敵弾が消える円の後ろに回り込もう。</p></article>
+<article><button class="shot" data-shot="perfect-parry"><img src="Gallery/ja/perfect-parry.png" alt="反射の光とレーザー予告を拡大"></button>
+<h3>02　弾は反射、光線はダッシュ</h3><p>赤や金の弾を引きつけてパリィ。レーザーは聖域を貫く。破線から離れるか、発射の瞬間にダッシュで横切ろう。</p></article>
+<article><button class="shot" data-shot="sanctuary"><img src="Gallery/ja/sanctuary.png" alt="聖域の移動を比較する画面を拡大"></button>
+<h3>03　不利になったら再交渉</h3><p>初戦は8秒で再交渉が使える。遠征ではボスの攻撃が変わるまで待とう。条件の比較と取り消しは何度でもできる。</p></article>
+</div>
+<div class="links"><button id="browse">Windows版　全42場面</button><button id="phone">Android版　全8場面</button></div>
+<p class="small">Windows版は自動撮影、Android版はリリース用AABから作成した分割APKをエミュレーターで撮影しました。左右キーでも切り替えられます。</p>
+<p class="small"><a id="fullFilm" href="Media/NEMESIS-PACT-Gameplay-ja.mp4">全6区画の映像を開く　49秒</a>　最終ボスとクリア画面を含みます。</p>
+</section>
+<section class="band half" id="music">
+<button class="shot" data-shot="sound-room"><img loading="lazy" src="Gallery/ja/sound-room.png" alt="サウンドルームを拡大"></button>
+<div class="player">
+<div class="eyebrow">Original soundtrack</div>
+<h2>戦闘と交渉をつなぐ音</h2>
+<p>約89秒の序曲と、ゲームから書き出した全17曲を聴けます。第2区画の聖歌隊に挑むときは、06から07への変化に耳を傾けてみてください。</p>
+<div class="tracklist">
+<button id="trackPrev" aria-label="前の曲">←</button>
+<select id="track" aria-label="曲を選んで再生">
+<option value="Audio/NEMESIS-PACT-Overture.wav">序曲　Overture</option>
+@@TRACKS@@
+</select>
+<button id="trackNext" aria-label="次の曲">→</button>
+</div>
+<audio id="score" preload="metadata" controls src="Audio/NEMESIS-PACT-Overture.wav" aria-label="選んだ曲を試聴"></audio>
+<p class="note" id="nowPlaying" aria-live="polite">序曲　Overture</p>
+<div class="links"><a href="Audio/NEMESIS-PACT-Overture.wav" download>試聴用WAV</a>
+<a href="Audio/NEMESIS-PACT-Soundtrack.zip" download>全17曲を保存　ZIP ↓</a></div>
+</div>
+<div class="listen">
+<div class="row"><h3>戦闘の合図を聴き分ける</h3>
+<label class="small" for="fxVolume">効果音の音量<input id="fxVolume" type="range" value="75" min="0" max="100" step="5"></label></div>
+<p class="note">01の予告音が高くなったら、02の発射に合わせてダッシュ。04と05は通常反射とジャスト反射です。上の曲を一時停止すると効果音だけを聴けます。</p>
+<div class="bank" role="group" aria-label="ゲーム内の効果音">
+@@EFFECTS@@
+<button id="stopAudio" disabled>再生を止める</button>
+</div>
+<audio id="sample" preload="none"></audio>
+<p class="note" id="sampleState" role="status">ゲーム内では「設定」からサウンドルームへ。ボス曲は戦闘の3段階と再交渉中の編曲を選べます。</p>
+</div>
+</section>
+<section class="band half" id="builds">
+<div>
+<div class="eyebrow">v@@VERSION@@　/　日本語・英語</div>
+<h2>機種別の確認用ファイル</h2>
+<p>本編はオフラインで遊べます。日本での予定価格は500円の買い切りです。ストアへの提出、価格の登録、公開は行っていません。</p>
+<div class="links"><a href="Guide/VALIDATION.md">検証記録</a><a href="Guide/store/PLAYTEST.md">テスト票</a><a href="Guide/store/README.md">ストア準備表</a><a id="showArt" href="#storeproof">掲載画像へ ↓</a></div>
+</div>
+<div>
+<div class="block"><a href="Packages/NEMESIS-PACT-@@VERSION@@-Windows.zip" download>Windows x64　ZIP</a><p>キーボード・マウス、ゲームパッド対応。Steam経由の確認は別途必要です。</p></div>
+<div class="block"><a href="Android/NEMESIS-PACT-flat.apk" download>Android　検証用APK</a><p>ローカル検証署名。横画面のタッチ操作に対応しています。</p></div>
+<div class="block"><a href="Packages/NEMESIS-PACT-@@VERSION@@-iOS-source.zip" download>iPhone・iPad　Xcode用ソース</a><p>Macでのビルドと署名が必要です。展開後の native/ios/README.md に手順があります。</p></div>
+<details class="block"><summary>開発者向けのファイル</summary>
+<p>配布署名、実機テスト、公開ポリシーの確定が残っています。ソースと内部資料の取り扱いにご注意ください。</p>
+<div class="links">
+<a href="Android/NEMESIS-PACT-flat-release-unsigned.aab" download>未署名AAB</a>
+<a href="Packages/NEMESIS-PACT-@@VERSION@@-native-source.zip" download>共通ソース</a>
+<a href="Manual/NEMESIS-PACT-Manual-ja.pdf">操縦ガイド PDF</a>
+<a href="Manual/NEMESIS-PACT-Manual-en.pdf">Flight manual PDF</a>
+<a href="Guide/store/ja/QUICKSTART.md">日本語の操作表</a>
+<a href="Guide/STEAM_RELEASE.md">Steamの準備</a>
+<a href="Guide/ANDROID_RELEASE.md">Androidの準備</a>
+<a href="Guide/ios/README.md">iOSの準備</a>
+<a href="Guide/store/ARTWORK.md">掲載用画像</a>
+<a href="Guide/store/ja/STORE.md">日本語の紹介文</a>
+<a href="Guide/store/en/STORE.md">English copy</a>
+<a href="manifest.sha256">ファイル照合用ハッシュ</a>
+</div></details></div>
+</section>
+<details id="storeproof" class="band">
+<summary>ストア掲載用の画像</summary>
+<div class="links"><a class="primary" href="Packages/NEMESIS-PACT-@@VERSION@@-StoreArt.zip" download>画像44枚を保存　<span>ZIP ↓</span></a>
+<a href="Guide/store/ARTWORK.md">掲載欄と画像の仕様</a></div>
+<p>下の12点と、Windows版・Android版のゲーム画面を日英各8枚ずつ収録。最終区画と結末は含みません。</p>
+<p class="small">画像を選ぶと原寸ファイルを開きます。Androidの画面はエミュレーターで撮影しました。iPhone・iPadの撮影は実機確認後です。</p>
+<div class="artgrid">@@STORE_ART@@</div>
+</details>
+</main>
+<footer><span>NEMESIS PACT　/　ローカル確認用　v@@VERSION@@</span><a href="Guide/store/en/QUICKSTART.md">English quick start</a><a href="#">ページ上部へ ↑</a></footer>
+<dialog id="viewer" aria-label="Windows版の画面">
+<img id="image" alt="">
+<div class="row"><button id="prev" aria-label="前の場面">←</button><span id="description" aria-live="polite"></span>
+<a id="original" target="_blank" rel="noopener">原寸</a><button id="next" aria-label="次の場面">→</button>
+<button id="dismiss" aria-label="閉じる">閉じる</button></div>
+</dialog>
+<script>
+document.getElementById('showArt').addEventListener('click',()=>{document.getElementById('storeproof').open=true});
+'use strict';
+const id = n => document.getElementById(n);
+const film = id('film'), score = id('score'), viewer = id('viewer');
+const scenes = [
+ ['title','タイトル'],['controls','操作ガイド'],['first-choices','最初の契約'],['first-editor','条項の編集'],
+ ['first-battle','公証人との初戦'],['first-warning','攻撃の予告'],['first-renegotiation','初戦の再交渉'],['first-score','初戦の結果'],
+ ['hangar','出撃準備'],['route','進路の選択'],['pact','区画の契約'],['squadron','敵編隊'],['upgrade','機体の強化'],['workshop','遺物と修理'],
+ ['boss-1','第1区画のボス'],['boss-2','第2区画のボス'],['boss-2-warning','第2区画の予告'],['boss-2-laser','第2区画の光線'],
+ ['parley-ready','再交渉の解禁'],['sanctuary','聖域の移動'],['renegotiation','契約の変更'],
+ ...[3,4,5,6].flatMap(i=>[['boss-'+i,'第'+i+'区画のボス'],['boss-'+i+'-warning','第'+i+'区画の予告'],['boss-'+i+'-laser','第'+i+'区画の光線']]),
+ ['perfect-parry','ジャスト反射'],['nova','ノヴァ'],['score','遠征の結果'],['trials','契約試練'],['trial-pact','試練の契約'],
+ ['trial-result','試練の結果'],['trials-next','獲得した印'],['settings','設定'],['sound-room','サウンドルーム']
+];
+const phoneScenes = [
+ ['notary','公証人の扇状弾'],['combat','聖歌隊と聖域'],['leviathan','リヴァイアサンの光線'],['weaver','織り手の螺旋弾'],
+ ['sanctuary','署名する契約を選ぶ'],['choir','契約試練のボス選択'],['hangar','出撃準備'],['sound','サウンドルーム']
+];
+let mobileGallery = false;
+let language = 'ja', position = 0;
+const gallery = name => 'Gallery/'+language+'/'+name+'.png';
+function languageChange(lang) {
+ if (lang === language) return;
+ const oldTime = film.currentTime;
+ film.pause();
+ language = lang;
+ for (const code of ['ja','en']) id(code).setAttribute('aria-pressed',code === lang);
+ film.setAttribute('aria-label', (lang === 'ja' ? '日本語版' : '英語版') + 'のプレイ映像');
+ film.src = id('openFilm').href = 'Media/NEMESIS-PACT-Preview-'+lang+'.mp4';
+ id('handbook').href='Manual/NEMESIS-PACT-Manual-'+lang+'.pdf';
+ id('handbook').textContent=lang==='ja'?'図解ガイド PDF':'Guide PDF';
+ id('fullFilm').href = 'Media/NEMESIS-PACT-Gameplay-'+lang+'.mp4';
+ film.onloadedmetadata = () => {if (oldTime > 0) film.currentTime = Math.min(oldTime,film.duration)};
+ document.querySelectorAll('.shot').forEach(b=>b.querySelector('img').src=gallery(b.dataset.shot));
+}
+function show(i, phone=mobileGallery) {
+ mobileGallery=phone;
+ const group=phone?phoneScenes:scenes;
+ viewer.setAttribute('aria-label',phone?'Android版の画面':'Windows版の画面');
+ position=(i+group.length)%group.length;
+ const [name,label]=group[position];
+ const img=id('image');
+ img.alt=label;
+ img.src=id('original').href=phone?'GooglePlay/'+language+'/'+name+'.png':gallery(name);
+ id('description').textContent=(position+1)+' / '+group.length+'　'+label;
+ if(!viewer.open){film.pause();viewer.showModal()}
+}
+const track=id('track'), sample=id('sample'), fxVolume=id('fxVolume'), stopAudio=id('stopAudio');
+const samples=[...document.querySelectorAll('[data-sample]')];
+const sampleTip=id('sampleState').textContent;
+let currentSample=null;
+function syncPlayer(){
+ stopAudio.disabled=score.paused&&sample.paused;
+ samples.forEach(b=>b.classList.toggle('playing',b===currentSample&&!sample.paused));
+}
+function playTrack(offset=0){
+ track.selectedIndex=(track.selectedIndex+offset+track.length)%track.length;
+ const title=track.selectedOptions[0].text;
+ id('nowPlaying').textContent=title;
+ score.src=track.value;
+ score.play().catch(e=>{if(e.name!=='AbortError')id('nowPlaying').textContent=title+'　再生ボタンを押してください。'});
+}
+track.onchange=()=>playTrack();
+id('trackPrev').onclick=()=>playTrack(-1);
+id('trackNext').onclick=()=>playTrack(1);
+fxVolume.oninput=()=>sample.volume=Number(fxVolume.value)/100;
+fxVolume.oninput();
+samples.forEach(button=>button.onclick=()=>{
+ currentSample=button;
+ id('sampleState').textContent=button.textContent+'　/　'+button.title;
+ sample.src=button.dataset.sample;
+ sample.play().catch(e=>{if(e.name!=='AbortError')id('sampleState').textContent='効果音を再生できませんでした。'});
+});
+stopAudio.onclick=()=>{
+ score.pause();sample.pause();score.currentTime=0;
+ currentSample=null;id('sampleState').textContent=sampleTip;syncPlayer();
+};
+film.onplay=()=>{score.pause();sample.pause();syncPlayer()};
+score.onplay=sample.onplay=()=>{film.pause();syncPlayer()};
+score.onpause=sample.onpause=score.onended=sample.onended=syncPlayer;
+id('ja').onclick=()=>languageChange('ja');
+id('en').onclick=()=>languageChange('en');
+document.querySelectorAll('.shot').forEach(b=>b.onclick=()=>show(scenes.findIndex(s=>s[0]===b.dataset.shot),false));
+id('browse').onclick=()=>show(0,false);
+id('phone').onclick=()=>show(0,true);
+id('prev').onclick=()=>show(position-1);
+id('next').onclick=()=>show(position+1);
+id('dismiss').onclick=()=>viewer.close();
+viewer.onclick=e=>{if(e.target===viewer)viewer.close()};
+viewer.onkeydown=e=>{
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(position+(e.key==='ArrowLeft'?-1:1))}
+};
+</script>
+</body>
+</html>

@@ -1,5 +1,13 @@
 # Sources and licenses
 
+## Native edition 1.4.0
+
+The offline game builds its geometry from the project's original models and environment definitions in `src/meshes3d.js` and `src/scenery040.js`. The score in `src/score.js` is exported to `native/audio/score.inc` and arranged for playback by the C++ mixer. The native game plays synthesized music and effects locally. The optional review material includes recorded outputs of this mixer.
+
+The text renderer includes glyph outlines from Barlow, Instrument Serif and BIZ UDPGothic. Their SIL Open Font License 1.1 notices are in `native/game/fonts/`. The same artwork, typefaces and game geometry are used for the store images. The native apps do not connect to the hosted AI and audio services mentioned in earlier versions. See [the third-party notices](../THIRD_PARTY_NOTICES.md).
+
+## Origin and earlier web releases
+
 The working baseline is the user-supplied `NEMESIS-PACT-3D-EN-v0.5.0-source.zip`, whose archive root is `NEMESIS-PACT-v0.5.0/`. Existing project code, procedural content, and historical disclosures are preserved. This document does not grant a new license to project-specific or user-supplied code.
 
 The participant clarified on 2026-09-15 that GPT-6 Astra conceived the project from its initial game concept and design, and ChatGPT 6 Pro generated the v0.5.0 source archive during the contest. No project code predates the contest. The supplied archive is an intermediate checkpoint of this entry. Earlier references to existing or baseline project code refer to that development sequence. Third-party components and tools are listed separately below.

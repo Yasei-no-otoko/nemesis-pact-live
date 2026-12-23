@@ -1,3 +1,9 @@
+# Native edition 1.4.0
+
+The offline native editions use a C++ synthesizer for the score and sound effects. The game renders glyphs derived from Barlow, Instrument Serif and BIZ UDPGothic. The three font notices are in `native/game/fonts/` and accompany the apps. Windows includes volk and uses Vulkan. Windows and Android include the OpenXR loader and its JsonCpp component. iOS uses system frameworks including Metal and Core Audio. See [the sources record](docs/SOURCES-AND-LICENSES.md) for the development history.
+
+## Earlier web releases
+
 Current v1.1.0: the campaign AI Director uses the same GPT-5.6 Luna Gateway service and existing runtime dependency. No additional third-party package or new project license was added. Historical version sections below retain their own scope.
 
 Current v1.0.0 clarification (2026-09-15): historical version sections below describe their own release only. The hosted game now uses real GPT-Live-1 and GPT-5.6 Luna, as documented in README and current validation. The new `output/imagegen/nemesis-v100-concept.png` was generated with the authenticated built-in imagegen tool and translated to local CSS/geometry; no bitmap is required at runtime. The tool does not expose model/cost. No new third-party runtime library, paid plan or project license was added. v0.9.9 concept provenance also remains in its plan.

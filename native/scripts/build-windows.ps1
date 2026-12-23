@@ -16,10 +16,19 @@ Copy-Item -LiteralPath (Join-Path $nativeRoot 'windows/Play-OpenXR.cmd') -Destin
 # Keep the runtime licenses next to the standalone executable.
 $licenses = Join-Path $OutputDirectory 'licenses'
 New-Item -ItemType Directory -Force -Path $licenses | Out-Null
+$cache = Get-Content -LiteralPath (Join-Path $BuildDirectory 'CMakeCache.txt')
+$sources = @{}
 foreach ($dep in @('pact_openxr','pact_volk','pact_vk_headers')) {
     $depsRoot = Join-Path $BuildDirectory "_deps/${dep}-src"
-    Get-ChildItem -LiteralPath $depsRoot -File | Where-Object { $_.Name -match '^(LICENSE|COPYING)' } |
-        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $licenses "$dep-$($_.Name)") }
+    # Support offline builds using already populated FetchContent sources.
+    $override = $cache | Where-Object { $_ -match "^FETCHCONTENT_SOURCE_DIR_${dep}:[^=]+=.+" } | Select-Object -First 1
+    if ($override) { $depsRoot = ($override -split '=', 2)[1] }
+    $sources[$dep] = $depsRoot
+    $notices = Get-ChildItem -LiteralPath $depsRoot -File | Where-Object { $_.Name -match '^(LICENSE|COPYING)' }
+    if (!$notices) { throw "No license found for $dep in $depsRoot" }
+    foreach ($notice in $notices) {
+        Copy-Item -LiteralPath $notice.FullName -Destination (Join-Path $licenses "$dep-$($notice.Name)")
+    }
     $licenseDirectory = Join-Path $depsRoot 'LICENSES'
     if (Test-Path -LiteralPath $licenseDirectory) {
         $destination = Join-Path $licenses $dep
@@ -27,7 +36,7 @@ foreach ($dep in @('pact_openxr','pact_volk','pact_vk_headers')) {
         Copy-Item -Path (Join-Path $licenseDirectory '*') -Destination $destination -Recurse -Force
     }
 }
-$jsonLicense = Join-Path $BuildDirectory '_deps/pact_openxr-src/src/external/jsoncpp/LICENSE'
+$jsonLicense = Join-Path $sources.pact_openxr 'src/external/jsoncpp/LICENSE'
 Copy-Item -LiteralPath $jsonLicense -Destination (Join-Path $licenses 'jsoncpp-LICENSE')
 Copy-Item -Path (Join-Path $nativeRoot 'game/fonts/*-OFL.txt') -Destination $licenses
 Get-Item -LiteralPath (Join-Path $OutputDirectory 'NEMESIS-PACT.exe')
