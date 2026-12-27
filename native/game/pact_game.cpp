@@ -839,26 +839,11 @@ struct PactGame {
                          : xr && inCombat()  ? hit(uiX, uiY) == id
                          : xr && hoverX >= 0 ? hit(hoverX, hoverY) == id
                                              : focus == id;
-        if (xr) {
-            Color face = primary ? mint : hot ? rgb(40, 66, 74) : rgb(22, 41, 51);
-            console::keycap(draw, x, y, w, h, face,
-                            hot       ? ivory
-                            : primary ? rgb(86, 154, 144)
-                                      : rgb(82, 106, 112),
-                            hot);
-            const float sz = std::min(30.f, (w - 38) / std::max(1.f, draw.measure(1, label)));
-            draw.text(x + 19, y + (h + sz * .65f) / 2 - 1, sz, label, primary ? ink : ivory);
-            return;
-        }
         flatButton(buttons.back(), primary, hot);
     }
     void chapter(std::string title, std::string_view desc, std::string_view label) {
-        if (xr) {
-            console::plate(draw, 12, 13, 1256, 774, 44, rgb(88, 111, 113));
-            console::plate(draw, 16, 17, 1248, 766, 41, rgb(13, 29, 38));
-            draw.rect(56, 78, 128, 4, mint);
-        } else
-            draw.rect(0, 0, 1280, 800, rgb(10, 21, 29));
+        backdrop();
+        if (xr) draw.rect(56, 78, 128, 4, mint);
         draw.rect(55, 80, 1170, 1, lineColor);
         draw.text(56, 58, xr ? 22.f : 17.f, label, brass, false, 2);
         draw.text(56, 181, 80, title, ivory, true);
@@ -987,32 +972,11 @@ struct PactGame {
     }
     void render() {
         draw.vertices.clear();
+        draw.spatialBackdropStart=draw.spatialBackdropCount=0;
         buttons.clear();
         if (screen == Screen::Title) {
             arena(draw, nullptr, Airframe::Vanguard, clock, xr);
-            if (xr) {
-                console::plate(draw, 22, 20, 578, 756, 33, rgb(82, 104, 107));
-                console::plate(draw, 25, 23, 572, 750, 31, rgb(12, 28, 36));
-                draw.rect(54, 100, 510, 1, lineColor);
-                draw.text(57, 72, 18, "LIVING COVENANT", brass, false, 3.4f);
-                draw.text(53, 210, 126, "NEMESIS", ivory, true, 1);
-                draw.text(53, 322, 126, "PACT", brass, true, 1);
-                if (savedRun)
-                    button(57, 386, 487, 70, "Continue expedition", Action::Continue, 0, true);
-                else
-                    draw.text(57, 416, 29, "Point at the table. Pinch to confirm.", ivory);
-                button(57, 474, 487, 70, "Make first contact", Action::First, 0, !savedRun);
-                button(57, 560, 248, 67, "Full campaign", Action::Campaign);
-                button(321, 560, 223, 67, tr("Pact trials", "契約試練"), Action::Trials);
-                button(57, 648, 235, 55, "Flight controls", Action::Help);
-                button(309, 648, 235, 55, draw.japanese ? "English" : "日本語", Action::Language);
-                button(363, 35, 181, 55, tr("Settings", "設定"), Action::Settings);
-                if (best)
-                    draw.text(59, 754, 20, "Best score  " + num(best), muted);
-                console::plate(draw, 720, 710, 518, 57, 10, rgb(14, 32, 41));
-                draw.text(746, 748, 24, "THE NOTARY  /  VERDIGRIS BASTION", brass, false, 1.4f);
-            } else
-                flatTitle();
+            flatTitle();
         } else if (screen == Screen::Hangar) {
             flatHangar();
         } else if (screen == Screen::Controls) {
@@ -1520,6 +1484,10 @@ void pact_game_destroy(PactGame *g) {
     if (g)
         g->retrySave();
     delete g;
+}
+void pact_game_spatial_backdrop_span(PactGame *g,uint32_t *start,uint32_t *count) {
+    if (start) *start=g?g->draw.spatialBackdropStart:0;
+    if (count) *count=g?g->draw.spatialBackdropCount:0;
 }
 const PactVertex *pact_game_vertices(PactGame *g, uint32_t *count) {
     if (g->dirty)

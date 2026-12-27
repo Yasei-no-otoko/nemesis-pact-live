@@ -14,8 +14,8 @@ def obj(key,isa,**properties):
     objects.append(f"  {id(key)} = {{ isa = {isa}; {props} }};")
     return id(key)
 def ids(xs): return "("+", ".join(xs)+")"
-sources=["Sources/PactSpatialGeometry.swift","Sources/PactSpatialSession.swift","Sources/PactVisionApp.swift"] + ["../game/"+n+".cpp" for n in ("art","checkpoint","pilot_profile","locale","pact_game","simulation","simulation_combat","simulation_pilot","table_art","xr_console")]+["../audio/audio.cpp","../audio/mixer.cpp"]
-resources=["../ios/NemesisPact/PrivacyInfo.xcprivacy","../game/fonts/Barlow-OFL.txt","../game/fonts/BIZUDPGothic-OFL.txt","../game/fonts/InstrumentSerif-OFL.txt"]
+sources=["Sources/PactArtRaster.swift","Sources/PactSpatialGeometry.swift","Sources/PactSpatialSession.swift","Sources/PactVisionApp.swift"] + ["../game/"+n+".cpp" for n in ("art","checkpoint","pilot_profile","locale","pact_game","simulation","simulation_combat","simulation_pilot","table_art","xr_console")]+["../audio/audio.cpp","../audio/mixer.cpp"]
+resources=["Resources/PactVertexMaterial.usda","../ios/NemesisPact/PrivacyInfo.xcprivacy","../game/fonts/Barlow-OFL.txt","../game/fonts/BIZUDPGothic-OFL.txt","../game/fonts/InstrumentSerif-OFL.txt"]
 frameworks=["AudioToolbox","AVFoundation","SwiftUI","RealityKit","Metal","UIKit"]
 refs=[]; sourceBuild=[]; resBuild=[]; frameworkBuild=[]
 for p in sources+resources:
@@ -38,7 +38,7 @@ def settings(d):return "{ "+" ".join(line(k,q(v)) for k,v in d.items())+" }"
 for name in ("Debug","Release"):
     common={"SDKROOT":"xros","XROS_DEPLOYMENT_TARGET":"2.0","CLANG_ENABLE_MODULES":"YES","CLANG_CXX_LANGUAGE_STANDARD":"c++20","CLANG_CXX_LIBRARY":"libc++","SWIFT_VERSION":"5.0","GCC_C_LANGUAGE_STANDARD":"gnu17","GCC_OPTIMIZATION_LEVEL":"0" if name=="Debug" else "3","SWIFT_OPTIMIZATION_LEVEL":"-Onone" if name=="Debug" else "-O","SWIFT_ACTIVE_COMPILATION_CONDITIONS":"DEBUG" if name=="Debug" else ""}
     projconf.append(obj("pconf:"+name,"XCBuildConfiguration",buildSettings=settings(common),name=name))
-    t={"PRODUCT_NAME":"PactVision","PRODUCT_BUNDLE_IDENTIFIER":"net.nemesispact.nativegame.vision","CODE_SIGN_STYLE":"Automatic","SUPPORTED_PLATFORMS":"xros xrsimulator","TARGETED_DEVICE_FAMILY":"7","MARKETING_VERSION":"1.4.0","CURRENT_PROJECT_VERSION":"2","SWIFT_OBJC_BRIDGING_HEADER":"../game/pact_game.h","HEADER_SEARCH_PATHS":"$(inherited) $(SRCROOT)/../game $(SRCROOT)/../audio","GENERATE_INFOPLIST_FILE":"YES","INFOPLIST_KEY_CFBundleDisplayName":"NEMESIS PACT Spatial","INFOPLIST_KEY_UIApplicationSceneManifest_Generation":"YES","INFOPLIST_KEY_NSWorldSensingUsageDescription":"Place the tabletop once relative to your head position.","LD_RUNPATH_SEARCH_PATHS":"$(inherited) @executable_path/Frameworks","SWIFT_EMIT_LOC_STRINGS":"YES","ENABLE_USER_SCRIPT_SANDBOXING":"YES"}
+    t={"PRODUCT_NAME":"PactVision","PRODUCT_BUNDLE_IDENTIFIER":"net.nemesispact.nativegame.vision","CODE_SIGN_STYLE":"Automatic","SUPPORTED_PLATFORMS":"xros xrsimulator","TARGETED_DEVICE_FAMILY":"7","MARKETING_VERSION":"1.4.0","CURRENT_PROJECT_VERSION":"3","SWIFT_OBJC_BRIDGING_HEADER":"../game/pact_game.h","HEADER_SEARCH_PATHS":"$(inherited) $(SRCROOT)/../game $(SRCROOT)/../audio","GENERATE_INFOPLIST_FILE":"YES","INFOPLIST_KEY_CFBundleDisplayName":"NEMESIS PACT Spatial","INFOPLIST_KEY_UIApplicationSceneManifest_Generation":"YES","INFOPLIST_KEY_NSWorldSensingUsageDescription":"Place the tabletop once relative to your head position.","LD_RUNPATH_SEARCH_PATHS":"$(inherited) @executable_path/Frameworks","SWIFT_EMIT_LOC_STRINGS":"YES","ENABLE_USER_SCRIPT_SANDBOXING":"YES"}
     targetconf.append(obj("tconf:"+name,"XCBuildConfiguration",buildSettings=settings(t),name=name))
 pcl=obj("pcl","XCConfigurationList",buildConfigurations=ids(projconf),defaultConfigurationIsVisible="0",defaultConfigurationName="Release")
 tcl=obj("tcl","XCConfigurationList",buildConfigurations=ids(targetconf),defaultConfigurationIsVisible="0",defaultConfigurationName="Release")

@@ -37,7 +37,7 @@ struct PactLauncher:View {
                     else {await enter()}
                 }
             }.buttonStyle(.borderedProminent).disabled(state.opening)
-        }.padding(28).glassBackgroundEffect().opacity(state.showing ? 0.04:1).allowsHitTesting(!state.showing)
+        }.padding(28).glassBackgroundEffect().opacity(state.showing ? 0:1).allowsHitTesting(!state.showing)
         #if DEBUG && targetEnvironment(simulator)
         .task {
             if ProcessInfo.processInfo.arguments.contains("--qa-open-immersive") && !state.showing {
@@ -57,7 +57,12 @@ struct PactLauncher:View {
         guard !state.opening else{return}
         state.opening=true;defer{state.opening=false}
         switch await openImmersiveSpace(id:"pact-table") {
-        case .opened:state.showing=true
+        case .opened:
+            state.showing=true
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--qa-cycle-immersive") {return}
+            #endif
+            dismissWindow(id:"pact-launcher")
         case .userCancelled:state.error="Immersive space was cancelled."
         case .error:state.error="Unable to open immersive space."
         @unknown default:state.error="Immersive space unavailable."
@@ -73,7 +78,7 @@ struct PactRealityView:View {
     @Environment(\.scenePhase) private var scenePhase
     var body:some View {
         RealityView { content,attachments in
-            session.start(content:content,controls:attachments.entity(for:"controls"))
+            await session.start(content:content,controls:attachments.entity(for:"controls"))
         } update:{ _,attachments in session.attachControls(attachments.entity(for:"controls")) }
         attachments:{
             Attachment(id:"controls") {
@@ -92,9 +97,9 @@ struct PactRealityView:View {
             if phase == .active { session.resume() } else {session.suspend()}
         }
         .onChange(of:session.requestedExit){_,exit in if exit {Task{await leave()}}}
-        .onDisappear{session.stop();state.showing=false}
+        .onDisappear{session.stop();if state.showing {state.showing=false;openWindow(id:"pact-launcher")}}
     }
     @MainActor private func leave() async {
-        session.stop();await dismissImmersiveSpace();state.showing=false
+        session.stop();state.showing=false;await dismissImmersiveSpace();openWindow(id:"pact-launcher")
     }
 }

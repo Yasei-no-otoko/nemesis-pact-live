@@ -1,0 +1,35 @@
+#usda 1.0
+(
+    defaultPrim = "Pact"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+def Xform "Pact"
+{
+    def Material "InterpolatedRGBA" {
+        token outputs:mtlx:surface.connect = </Pact/InterpolatedRGBA/Surface.outputs:out>
+        def Shader "LinearVertexColor" {
+            uniform token info:id = "ND_geomcolor_color3"
+            color3f outputs:out
+        }
+        def Shader "AlphaUV" {
+            uniform token info:id = "ND_texcoord_vector2"
+            int inputs:index = 0
+            float2 outputs:out
+        }
+        def Shader "Opacity" {
+            uniform token info:id = "ND_extract_vector2"
+            float2 inputs:in.connect = </Pact/InterpolatedRGBA/AlphaUV.outputs:out>
+            int inputs:index = 0
+            float outputs:out
+        }
+        def Shader "Surface" {
+            uniform token info:id = "ND_realitykit_unlit_surfaceshader"
+            bool inputs:applyPostProcessToneMap = 0
+            color3f inputs:color.connect = </Pact/InterpolatedRGBA/LinearVertexColor.outputs:out>
+            bool inputs:hasPremultipliedAlpha = 0
+            float inputs:opacity.connect = </Pact/InterpolatedRGBA/Opacity.outputs:out>
+            token outputs:out
+        }
+    }
+}

@@ -18,11 +18,11 @@ import UIKit
     private var tracking:WorldTrackingProvider?
     private var trackingTask:Task<Void,Never>?
     private var pendingRecenter=true
-    private let world=SpatialTriangles(overlay:false), overlay=SpatialTriangles(overlay:true)
+    private let world=SpatialTriangles(overlay:false), landscape=PactArtRaster(overlay:false), overlay=PactArtRaster(overlay:true)
     private var game: OpaquePointer?
     private weak var controlsEntity:Entity?
     private var updateSubscription: EventSubscription?
-    private var vertexWorld=[SpatialVertex](), vertexUI=[SpatialVertex]()
+    private var vertexWorld=[SpatialVertex](), vertexUI=[PactVertex]()
     private var buttonMap=[UInt32:ButtonTarget]()
     private var buttonEntities=[UInt32:ModelEntity]()
     private var touches=[SpatialEventCollection.Event.ID:Pinch]()
@@ -46,19 +46,22 @@ import UIKit
         // A horizontal world-space fallback, not head-locked. The one-shot
         // head anchor will replace this on an available tracked pose.
         table.position=[0,-PactTableGeometry.down,-PactTableGeometry.forward]
-        table.addChild(world.entity);table.addChild(overlay.entity)
+        table.orientation=simd_quatf(angle:PactTableGeometry.tilt,axis:[1,0,0])
+        table.addChild(landscape.entity);table.addChild(world.entity);table.addChild(overlay.entity)
         table.addChild(elements)
         floorHit.name="game-board-input"
-        floorHit.position=[0,0.008,0]
+        floorHit.position=[0,-0.005,0]
         floorHit.components.set(InputTargetComponent(allowedInputTypes:.all))
         floorHit.components.set(CollisionComponent(shapes:[.generateBox(size:[PactTableGeometry.width,0.004,PactTableGeometry.depth])]))
         table.addChild(floorHit)
     }
 
-    func start(content: RealityViewContent, controls: Entity?) {
+    func start(content: RealityViewContent, controls: Entity?) async {
         guard !active else{return}
         active=true;requestedExit=false
         do {
+            try await world.prepare();try landscape.prepare();try overlay.prepare()
+            guard active else{return}
             let fm=FileManager.default
             var folder=try fm.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("NemesisPact",isDirectory:true)
             #if DEBUG && targetEnvironment(simulator)
@@ -96,14 +99,16 @@ import UIKit
                 Task { @MainActor in self?.tick(Float(event.deltaTime)) }
             }
             log.notice("Native immersive tabletop started; system indirect pinch and direct input")
-        } catch {self.error=error.localizedDescription;stop()}
+        } catch {log.error("Spatial startup failed: \(error.localizedDescription,privacy:.public)");self.error=error.localizedDescription;stop()}
     }
 
     func attachControls(_ controls:Entity?) {
         guard let controls,controls.parent !== table else{return}
         controlsEntity?.removeFromParent()
         controlsEntity=controls;controls.name="spatial-controls"
-        controls.position=[0,0.16,-0.40]
+        controls.position=[0,0.14,-0.40]
+        controls.orientation=simd_quatf(angle:-PactTableGeometry.tilt,axis:[1,0,0])
+        controls.scale=SIMD3(repeating:1.18)
         table.addChild(controls)
     }
 
@@ -151,15 +156,24 @@ import UIKit
         var count:UInt32=0
         guard let ptr=pact_game_vertices(game,&count),count>=3 else{return}
         vertexWorld.removeAll(keepingCapacity:true);vertexUI.removeAll(keepingCapacity:true)
-        vertexWorld.reserveCapacity(Int(count));vertexUI.reserveCapacity(Int(count)/3)
+        var skyStart:UInt32=0,skyCount:UInt32=0
+        pact_game_spatial_backdrop_span(game,&skyStart,&skyCount)
+        let validSky=skyStart<=count && skyCount<=count-skyStart
+        let skyEnd=Int(skyStart)+Int(skyCount)
+        vertexWorld.reserveCapacity(Int(count));vertexUI.reserveCapacity(Int(count)/2)
         for i in stride(from:0,to:Int(count)/3*3,by:3) {
-            let isUI=ptr[i].z < -4000
-            let a=SpatialVertex(ptr[i],overlay:isUI),b=SpatialVertex(ptr[i+1],overlay:isUI),c=SpatialVertex(ptr[i+2],overlay:isUI)
-            if isUI {SpatialVertex.appendClipped(a,b,c,into:&vertexUI)}
-            else {SpatialVertex.appendClipped(a,b,c,into:&vertexWorld)}
+            if validSky && i>=Int(skyStart) && i<skyEnd {continue}
+            if ptr[i].z < -4000 {
+                vertexUI.append(ptr[i]);vertexUI.append(ptr[i+1]);vertexUI.append(ptr[i+2]);continue
+            }
+            let a=SpatialVertex(ptr[i],overlay:false),b=SpatialVertex(ptr[i+1],overlay:false),c=SpatialVertex(ptr[i+2],overlay:false)
+            SpatialVertex.appendClipped(a,b,c,into:&vertexWorld)
         }
-        do {try world.update(vertexWorld);try overlay.update(vertexUI)}
-        catch {self.error=error.localizedDescription;releaseAll();log.error("Low-level mesh update failed");return}
+        do {
+            try landscape.update(validSky ? ptr.advanced(by:Int(skyStart)):nil,count:validSky ? Int(skyCount):0)
+            try world.update(vertexWorld)
+            try vertexUI.withUnsafeBufferPointer {try overlay.update($0.baseAddress,count:$0.count)}
+        } catch {self.error=error.localizedDescription;releaseAll();log.error("Spatial rendering update failed: \(error.localizedDescription,privacy:.public)");return}
         syncButtons(game)
         frame += 1
         #if DEBUG && targetEnvironment(simulator)
@@ -192,7 +206,7 @@ import UIKit
             if buttonMap[id]?.rect == b.rect {continue}
             buttonEntities[id]?.removeFromParent()
             let width=max(0.012,b.rect.z*PactTableGeometry.width),depth=max(0.012,b.rect.w*PactTableGeometry.depth)
-            let size=SIMD3<Float>(width,0.006,depth)
+            let size=SIMD3<Float>(width,0.003,depth)
             // Barely visible proxy over each native game button; RealityKit's
             // system hover highlight is driven by the OS, not by raw gaze.
             var hitMaterial=UnlitMaterial(color:.white)
@@ -200,7 +214,7 @@ import UIKit
             hitMaterial.writesDepth=false;hitMaterial.readsDepth=false
             let m=ModelEntity(mesh:.generateBox(size:size),materials:[hitMaterial])
             m.name="pact-button-\(id)"
-            m.position=PactTableGeometry.position(b.rect.x+b.rect.z/2,b.rect.y+b.rect.w/2,0.022)
+            m.position=PactTableGeometry.position(b.rect.x+b.rect.z/2,b.rect.y+b.rect.w/2,0.004)
             m.components.set(InputTargetComponent(allowedInputTypes:.all))
             m.components.set(CollisionComponent(shapes:[.generateBox(size:size)]))
             m.components.set(HoverEffectComponent())

@@ -16,6 +16,7 @@ struct Draw {
     bool japanese = false;
     bool lowEffects = false;
     std::vector<PactVertex> vertices;
+    uint32_t spatialBackdropStart=0, spatialBackdropCount=0;
     void tri(PactVertex a, PactVertex b, PactVertex c);
     void rect(float x, float y, float w, float h, Color color, float z = PACT_UI_Z);
     void line(float x0, float y0, float x1, float y1, float thickness, Color c, float z = PACT_UI_Z);

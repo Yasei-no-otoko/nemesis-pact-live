@@ -456,11 +456,11 @@ void bossPortrait(Draw &draw, int sectorIndex, float x, float y, float radius, f
     }
 }
 
-void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr) {
+static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr, bool skipEnvironment = false) {
     int stage = w ? std::clamp(w->stage, 0, 5) : 0;
     if (xr) {
         table::chassis(d, stage, w, t);
-    } else
+    } else if (!skipEnvironment)
         flat::environment(d, stage, !w, t);
     const auto &models = library(xr);
     const auto &bosses = models.bosses;
@@ -609,6 +609,42 @@ void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool
             table::projectile(d, b);
         else if (b.hostile || b.reflected)
             flat::projectile(d, b, w->ceasefire);
+    }
+}
+// 1.4 visual parity: build the very same landscape, celestials, crown,
+// hulls, glows, projectile silhouettes and cues as the desktop/Metal edition.
+// Preserve the original 3D chassis, but embed the authored landscape into
+// its recessed court and map the flat camera's layer heights to a shallow
+// physical scale. Actual hull triangles keep height and binocular disparity;
+// this is not a captured 2D screen, and the simulation is untouched.
+void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr) {
+    if (!xr) {
+        arenaImpl(d, w, kit, t, false);
+        return;
+    }
+    const int stage = w ? std::clamp(w->stage,0,5) : 0;
+    table::chassis(d, stage, w, t);
+    const auto skyStart = d.vertices.size();
+    flat::environment(d, stage, !w, t);
+    for (size_t i=skyStart; i<d.vertices.size(); ++i) {
+        auto &v=d.vertices[i];
+        // Respect the physical inset while retaining the full authored view:
+        // vertices beyond the original ortho viewport land on the bezel.
+        v.x=32.f+1216.f*std::clamp(v.x/1280.f,0.f,1.f);
+        v.y=32.f+736.f*std::clamp((v.y-v.z*.08f)/800.f,0.f,1.f);
+        v.z=v.z<=-3.5f ? -23.f : -22.8f;
+    }
+    const auto figuresStart=d.vertices.size();
+    d.spatialBackdropStart=uint32_t(skyStart);
+    d.spatialBackdropCount=uint32_t(figuresStart-skyStart);
+    arenaImpl(d,w,kit,t,false,true);
+    for (size_t i=figuresStart;i<d.vertices.size(); ++i) {
+        auto &v=d.vertices[i];
+        if(v.z<=-4000.f) continue;
+        // Cancel flat camera shear introduced by Plane, then compress its
+        // large painter-order offsets; the intrinsic model relief survives.
+        v.y-=v.z*.08f;
+        v.z=std::max(-22.f,-18.f+(v.z+4.f)*.34f);
     }
 }
 } // namespace art

@@ -49,6 +49,15 @@ void xrPremiumMenus() {
     pact_game_configure_xr(g, true, true, true);
     viewOffer(g);
     check(hasButton(g, "Pact trials") && hasButton(g, "Settings"), "XR title exposes trials and settings");
+    uint32_t rendered=0,skyStart=0,skyCount=0;
+    auto *scene=pact_game_vertices(g,&rendered);
+    pact_game_spatial_backdrop_span(g,&skyStart,&skyCount);
+    check(skyCount>6000 && skyStart+skyCount<=rendered && skyCount%3==0,
+          "XR uses the full authored 1.4 landscape as a separate planar art layer");
+    unsigned gradients=0;
+    for(uint32_t i=0;i+2<rendered;i+=3)
+        gradients+=scene[i].rgba!=scene[i+1].rgba||scene[i+1].rgba!=scene[i+2].rgba;
+    check(gradients>3000,"1.4 spatial art preserves authored gradients and luminous effects");
     tap(g, 440, 65);
     check(hasButton(g, "Sound room") && hasButton(g, "Steering / Hand position"), "XR settings use hand controls");
     tap(g, 750, 462);

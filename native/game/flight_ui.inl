@@ -72,11 +72,6 @@ void PactGame::flatButton(const Button &b, bool primary, bool hot) {
     }
 }
 void PactGame::backdrop() {
-    if (xr) {
-        console::plate(draw, 12, 13, 1256, 774, 44, rgb(83, 104, 109));
-        console::plate(draw, 15, 16, 1250, 768, 42, deep);
-        return;
-    }
     shade(draw, 0, 0, 1280, 800, rgb(14, 34, 45), night);
     const float a = draw.lowEffects ? 0.f : clock * .025f;
     const float centerY = screen == Screen::Hangar ? 119.f : 72.f;
@@ -125,20 +120,35 @@ void PactGame::flatTitle() {
     draw.rect(62, 110, 480, 1, lineColor);
     draw.text(58, 238, 134, "NEMESIS", ivory, true, 1.6f);
     draw.text(58, 351, 134, "PACT", gold, true, 2);
-    if (savedRun) {
-        const auto label = std::string("Continue expedition") + "   /   " + two(savedRun->stage + 1);
-        button(62, 382, 486, 68, label, Action::Continue, 0, true);
+    if (xr) {
+        if (savedRun)
+            button(57, 386, 487, 70, "Continue expedition", Action::Continue, 0, true);
+        else
+            fit(57, 416, 29, 500, "Point at the table. Pinch to confirm.", ivory);
+        button(57, 474, 487, 70, "Make first contact", Action::First, 0, !savedRun);
+        button(57, 560, 248, 67, "Full campaign", Action::Campaign);
+        button(321, 560, 223, 67, tr("Pact trials", "契約試練"), Action::Trials);
+        button(57, 648, 235, 55, "Flight controls", Action::Help);
+        button(309, 648, 235, 55, draw.japanese ? "English" : "日本語", Action::Language);
+        // Original XR settings hit rectangle stays unchanged. Its backing
+        // is drawn above the title kicker without changing the target.
+        button(363, 35, 181, 55, tr("Settings", "設定"), Action::Settings);
     } else {
-        fit(64, 418, 30, 500, "Negotiate the rules. Fight your deal.", ivory, true);
+        if (savedRun) {
+            const auto label = std::string("Continue expedition") + "   /   " + two(savedRun->stage + 1);
+            button(62, 382, 486, 68, label, Action::Continue, 0, true);
+        } else {
+            fit(64, 418, 30, 500, "Negotiate the rules. Fight your deal.", ivory, true);
+        }
+        button(62, 471, 486, 72, tr("First contact", "初めての交渉"), Action::First, 0, !savedRun);
+        button(62, 558, 486, 68, tr("Campaign & training", "遠征と訓練"), Action::Campaign);
+        button(62, 642, 241, 61, tr("Controls", "操作ガイド"), Action::Help);
+        button(316, 642, 232, 61, draw.japanese ? "English" : "日本語", Action::Language);
+        button(62, 718, 241, 59, tr("Settings", "設定"), Action::Settings);
+        button(316, 718, 232, 59, tr("Pact trials", "契約試練"), Action::Trials);
     }
-    button(62, 471, 486, 72, tr("First contact", "初めての交渉"), Action::First, 0, !savedRun);
-    button(62, 558, 486, 68, tr("Campaign & training", "遠征と訓練"), Action::Campaign);
-    button(62, 642, 241, 61, tr("Controls", "操作ガイド"), Action::Help);
-    button(316, 642, 232, 61, draw.japanese ? "English" : "日本語", Action::Language);
-    button(62, 718, 241, 59, tr("Settings", "設定"), Action::Settings);
-    button(316, 718, 232, 59, tr("Pact trials", "契約試練"), Action::Trials);
     if (best)
-        fit(374, 76, 21, 169, "Best score  " + num(best), brass, false, true);
+        fit(xr ? 59.f:374.f, xr ? 754.f:76.f, 21, xr ? 475.f:169.f, "Best score  " + num(best), brass, false, !xr);
     shade(draw, 675, 686, 605, 114, rgb(6, 15, 24, 0), rgb(6, 15, 24, 238));
     float cap = draw.measure(21, "THE NOTARY  /  VERDIGRIS BASTION", false, 1.6f);
     draw.text(943 - cap * .5f, 751, 21, "THE NOTARY  /  VERDIGRIS BASTION", gold, false, 1.6f);
@@ -508,9 +518,7 @@ void PactGame::paintCard(int index, float x, float w) {
     buttons.push_back({x, 240, w, 315, Action::Select, index, c.title + " / " + c.benefit + " " + c.price});
     const Color accent = chosen ? mint : active ? ivory : brass;
     const Color face = chosen ? rgb(21, 51, 55) : active ? rgb(24, 46, 56) : rgb(16, 33, 44);
-    if (xr)
-        console::keycap(draw, x, 240, w, 315, face, accent, active);
-    else {
+    {
         console::plate(draw, x, 240, w, 315, 13, chosen ? jade : active ? ivory : lineColor);
         const float edge = active ? 3 : chosen ? 2 : 1;
         console::plate(draw, x + edge, 240 + edge, w - edge * 2, 315 - edge * 2, 12, face);

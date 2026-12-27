@@ -1,16 +1,19 @@
-export const WIDTH=1.05,SCALE=WIDTH/1280,DEPTH=800*SCALE,FORWARD=.85,DOWN=.30;
+export const WIDTH=1.05,SCALE=WIDTH/1280,DEPTH=800*SCALE,FORWARD=1.05,DOWN=.23,TILT=25*Math.PI/180;
 export function multiply(a,b){const out=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)out[c*4+r]+=a[k*4+r]*b[c*4+k];return out}
 export function anchor(head){
     const m=head.matrix,yaw=Math.atan2(-m[2],m[0]),s=Math.sin(yaw),c=Math.cos(yaw);
     const position=[m[12]-FORWARD*s,m[13]-DOWN,m[14]-FORWARD*c];
-    return {yaw,position,matrix:new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,...position,1])};
+    const p=Math.sin(TILT),q=Math.cos(TILT);
+    return {yaw,position,matrix:new Float32Array([c,0,-s,0,s*p,q,c*p,0,s*q,-p,c*q,0,...position,1])};
 }
 export function intersect(ray,board){
-    const m=ray.matrix,[x,y,z]=board.position,s=Math.sin(board.yaw),c=Math.cos(board.yaw);
-    const px=m[12]-x,py=m[13]-y,pz=m[14]-z,dx=-m[8],dy=-m[9],dz=-m[10];
-    if(!Number.isFinite(py)||py<=0||dy>=-.0001)return null;
-    const t=-py/dy,wx=px+t*dx,wz=pz+t*dz;
-    return [(c*wx-s*wz)/WIDTH+.5,(s*wx+c*wz)/DEPTH+.5];
+    const m=ray.matrix,b=board.matrix;
+    const worldP=[m[12]-b[12],m[13]-b[13],m[14]-b[14]],worldD=[-m[8],-m[9],-m[10]];
+    const project=(v,k)=>v[0]*b[k]+v[1]*b[k+1]+v[2]*b[k+2];
+    const p=[project(worldP,0),project(worldP,4),project(worldP,8)],d=[project(worldD,0),project(worldD,4),project(worldD,8)];
+    if(!Number.isFinite(p[1])||p[1]<=0||d[1]>=-.0001)return null;
+    const t=-p[1]/d[1];
+    return [(p[0]+t*d[0])/WIDTH+.5,(p[2]+t*d[2])/DEPTH+.5];
 }
 export const flatMatrix=new Float32Array([2/WIDTH,0,0,0,0,0,-.5,0,0,-2/DEPTH,0,0,0,0,0,1]);
 export class PointerInput{
