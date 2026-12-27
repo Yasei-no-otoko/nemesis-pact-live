@@ -87,7 +87,7 @@ import simd
         mesh.primitives = .triangles([0,2,1,1,2,3])
         let resource=try MeshResource.generate(from:[mesh])
         entity.model=ModelComponent(mesh:resource,materials:[m])
-        entity.position.y = overlay ? 0.001:-23*PactTableGeometry.scale
+        entity.position.y = overlay ? 0.001:-86*PactTableGeometry.scale
         if overlay {entity.components.set(ModelSortGroupComponent(group:.planarUIAlwaysInFront,order:2))}
         color=rgb;alpha=opacity;merged=temp
     }

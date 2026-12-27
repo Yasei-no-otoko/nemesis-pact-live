@@ -973,6 +973,7 @@ struct PactGame {
     void render() {
         draw.vertices.clear();
         draw.spatialBackdropStart=draw.spatialBackdropCount=0;
+        draw.spatialReliefStart=draw.spatialReliefCount=0;
         buttons.clear();
         if (screen == Screen::Title) {
             arena(draw, nullptr, Airframe::Vanguard, clock, xr);
@@ -1488,6 +1489,10 @@ void pact_game_destroy(PactGame *g) {
 void pact_game_spatial_backdrop_span(PactGame *g,uint32_t *start,uint32_t *count) {
     if (start) *start=g?g->draw.spatialBackdropStart:0;
     if (count) *count=g?g->draw.spatialBackdropCount:0;
+}
+void pact_game_spatial_relief_span(PactGame *g,uint32_t *start,uint32_t *count) {
+    if (start) *start=g?g->draw.spatialReliefStart:0;
+    if (count) *count=g?g->draw.spatialReliefCount:0;
 }
 const PactVertex *pact_game_vertices(PactGame *g, uint32_t *count) {
     if (g->dirty)

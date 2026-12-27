@@ -19,6 +19,14 @@ The prior XR path selected an independently simplified chassis scene, coarse tit
 - In browser, the same C++ source streams exact shared visual data to WebGL 2. A reusable sRGB eye target performs linear blending, resolves supported MSAA, and composites to each actual eye viewport.
 - A title visual regression test checks >3,000 original gradient triangles, >3,000 translucent triangles, genuine world relief, and separate source landscape span. This is source-level evidence, not an HMD framerate benchmark.
 
+## Volumetric graphics refinement (1.4.0, build 4)
+
+The board is now a recessed shadowbox diorama rather than a uniformly shallow surface. The distant 1.4 color landscape is retained on the lower deck; the six original `scenery040.js` model assemblies provide separate solid architectural relief. Their source large backing slabs are replaced with the physical table chassis. The lip, pillars, deck and astrolabe occupy separate physical heights. The original authored hull geometry is no longer flattened with the background painter ordering. The Notary's gilded crown artwork follows its raised tapered shell; spindle, canopy/drive, rings, projectile facets and energy beam cores occupy genuine 3D geometry. All source models use the original project assets, with no generated external models or source uploads.
+
+At a fixed title clock, the C++/WASM stream compared with the prior visual build: 39,495 → 67,773 world vertices, 0 → 7,824 vertices above game z=60, and full world height 164.46 → 262.69 mm at the unchanged 1.05 m scale (includes the chassis). Gradient triangles 4,161 → 6,731; translucent triangles 3,767 → 3,827. These are source geometry measurements, not performance or perceived depth measurements. The ordinary flat engine and simulation are intentionally unchanged.
+
+Browser GPU diagnostic: on a local copy of the source WebXR page, `(await import('./depth-check.mjs')).verifyStereoDepth()` draws a nearer green plane **before** a farther red plane on actual WebGL 2 with two independent projection/view matrices. WebKit returned green [48,255,48,255] in each eye, zero GL errors, and 28.42/27.12 pixel near/far disparity at 640×480 per eye in this controlled test. This tests actual depth occlusion and relative stereo parallax, not measured HMD user experience. Vision Pro simulator provides native immersive screenshots; physical eye-tracking and immersive Safari still require hardware testing.
+
 ## Run
 
 - Open `native/visionos/PactVision.xcodeproj`, scheme **PactVision**, select Vision Pro Simulator or signed device destination. Xcode 27.3 was used; deployment target visionOS 2.0.

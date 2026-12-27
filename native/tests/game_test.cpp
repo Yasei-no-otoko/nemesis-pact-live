@@ -58,6 +58,18 @@ void xrPremiumMenus() {
     for(uint32_t i=0;i+2<rendered;i+=3)
         gradients+=scene[i].rgba!=scene[i+1].rgba||scene[i+1].rgba!=scene[i+2].rgba;
     check(gradients>3000,"1.4 spatial art preserves authored gradients and luminous effects");
+    uint32_t terrainStart=0,terrainCount=0;
+    pact_game_spatial_relief_span(g,&terrainStart,&terrainCount);
+    check(terrainCount>9000 && terrainStart==skyStart+skyCount && terrainStart+terrainCount<=rendered,
+          "Authored 3D scenery exported from scenery040 is a real independent mesh span");
+    float reliefMin=10000.f,reliefMax=-10000.f,hullTop=-10000.f;
+    for(uint32_t i=terrainStart;i<terrainStart+terrainCount;++i) {
+        reliefMin=std::min(reliefMin,scene[i].z);reliefMax=std::max(reliefMax,scene[i].z);
+    }
+    for(uint32_t i=terrainStart+terrainCount;i<rendered;++i)
+        if(scene[i].z> -4000)hullTop=std::max(hullTop,scene[i].z);
+    check(reliefMax-reliefMin>60.f && reliefMax<25.f && hullTop>100.f,
+          "Recessed stage relief retains real height while flight models stand higher");
     tap(g, 440, 65);
     check(hasButton(g, "Sound room") && hasButton(g, "Steering / Hand position"), "XR settings use hand controls");
     tap(g, 750, 462);

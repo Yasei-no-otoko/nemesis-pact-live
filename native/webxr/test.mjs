@@ -19,7 +19,7 @@ test('WASM first contact, real native contract, sign, combat and audio',async()=
    if(c.some(x=>x>>>24<255))translucent++;
    for(let j=0;j<3;j++){const z=d.getFloat32(i+16*j+8,true);if(z>-4000){world++;lo=Math.min(lo,z);hi=Math.max(hi,z)}}
  }
- assert.ok(gradients>3000&&translucent>3000&&world>30000&&hi-lo>100);
+ assert.ok(gradients>3000&&translucent>3000&&world>50000&&hi>100&&hi-lo>220);
  let first=g.buttons.find(x=>x.text==='Make first contact');assert.ok(first);
  const input=new PointerInput(g);input.start('gaze',[first.u,first.v]);input.end('gaze',[first.u,first.v]);for(let i=0;i<20;i++)g.update(.016);
  const sign=g.buttons.find(x=>x.text.includes('Sign & enter'));assert.ok(sign);

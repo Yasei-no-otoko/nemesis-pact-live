@@ -237,9 +237,11 @@ static const Mesh &primitive(Shape s) {
                                          mesh(Shape::engraving), mesh(Shape::bezel)};
     return all[static_cast<int>(s)];
 }
-template <size_t N> Model assemble(const Part (&parts)[N], bool tabletop) {
+template <size_t N> Model assemble(const Part (&parts)[N], bool tabletop,bool terrain=false) {
     Model m;
     for (const auto &p : parts) {
+        // Physical board has its own recessed base; exclude oversized source floor slabs.
+        if(terrain && (p.sx>1000.f || p.sy>800.f))continue;
         float ca = std::cos(p.angle), sa = std::sin(p.angle), ct = std::cos(p.tilt), st = std::sin(p.tilt);
         auto pos = [&](Vec v) {
             float x = v.x * p.sx, y = v.y * p.sy, z = v.z * p.sz, yt = y * ct - z * st;
@@ -324,6 +326,29 @@ static const Miniatures &library(bool immersive) {
     return models;
 }
 
+// These are the authored three-dimensional assemblies exported from
+// scenery040.js, not new generic buildings or inferred silhouettes. The
+// original color/material data is baked with its spatial warm/cool light.
+static const Model &terrainModel(int stage) {
+    static const std::array<Model,6> floors{assemble(floor0,true,true),assemble(floor1,true,true),
+        assemble(floor2,true,true),assemble(floor3,true,true),assemble(floor4,true,true),assemble(floor5,true,true)};
+    return floors[std::clamp(stage,0,5)];
+}
+static void spatialTerrain(Draw &d,int stage,bool title) {
+    const auto &mesh=terrainModel(stage).vertices;
+    for(size_t i=0;i+2<mesh.size();i+=3) {
+        // Leave the title's left lettering plane clear. Actual campaign
+        // architecture is symmetrical and retains all six authored motifs.
+        if(title && std::max({mesh[i].x,mesh[i+1].x,mesh[i+2].x})<580.f)continue;
+        for(size_t j=i;j<i+3;++j) {
+            auto v=mesh[j];
+            // Keep the diorama below the flight plane (including tallest
+            // quartz tips), with a meaningful 7–9 cm height range.
+            v.z=-84.f+(v.z+110.f)*.48f;
+            d.vertices.push_back(v);
+        }
+    }
+}
 // UI vertices share one depth. Cache a back-to-front index into each
 // battle model instead of sorting or copying meshes on menu frames.
 template <size_t N> static auto portraitOrder(const Model (&models)[N]) {
@@ -456,7 +481,51 @@ void bossPortrait(Draw &draw, int sectorIndex, float x, float y, float radius, f
     }
 }
 
-static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr, bool skipEnvironment = false) {
+struct SpatialSpan {size_t begin,end;};
+static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr, bool skipEnvironment = false,
+                      std::vector<SpatialSpan> *physical=nullptr) {
+    auto model=[&](const Model &m,float x,float y,float angle,float scale,float elevation,bool flash=false,bool miniature=false,
+                   float lift=24.f,float relief=1.04f){
+        const auto start=d.vertices.size();
+        instance(d,m,x,y,angle,scale,elevation,flash,miniature);
+        if(physical) {
+            // Preserve original intrinsic solid geometry, changing its
+            // tracking-space elevation rather than compressing its relief.
+            for(size_t i=start;i<d.vertices.size();++i) {
+                auto &v=d.vertices[i];
+                v.y-=elevation*.08f;
+                v.z=lift+(v.z-elevation)*relief;
+            }
+            physical->push_back({start,d.vertices.size()});
+        }
+    };
+    auto crownFace=[&](flat::Crown &c) {
+        const auto start=d.vertices.size();
+        c.drawCrown();
+        if(physical) {
+            // The source 1.4 crown is detailed inlaid artwork. Keep that
+            // ornament on a raised, gently tapered outer shell, rather
+            // than underneath the solid housing where it would disappear.
+            const float crest=c.title?145.f:83.f;
+            for(size_t i=start;i<d.vertices.size();++i) {
+                auto &v=d.vertices[i];v.y-=v.z*.08f;
+                const float radius=std::hypot(v.x-c.e.x,v.y-c.e.y);
+                v.z=crest-.18f*radius;
+            }
+            physical->push_back({start,d.vertices.size()});
+        }
+    };
+    auto shot=[&](const pact::Bullet &b,bool ceased) {
+        const auto start=d.vertices.size();
+        flat::projectile(d,b,ceased);
+        if(physical) {
+            for(size_t i=start;i<d.vertices.size();++i) {
+                auto &v=d.vertices[i];v.y-=v.z*.08f;
+                v.z=v.z>=200.f ? 20.f+(v.z-211.f)*.75f:20.f+v.z*.10f;
+            }
+            physical->push_back({start,d.vertices.size()});
+        }
+    };
     int stage = w ? std::clamp(w->stage, 0, 5) : 0;
     if (xr) {
         table::chassis(d, stage, w, t);
@@ -477,8 +546,8 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
             seal.rot = t * .12f;
             table::bossCrown(d, seal, 0, t, 2.03f);
             table::contactShadow(d, 926, 650, 36);
-            instance(d, bosses[0], 933, 358, t * .12f, 2.03f, 3);
-            instance(d, ships[0], 926, 650, -1.48f + .06f * std::sin(t * .52f), 1.45f, 10);
+            model(bosses[0], 933, 358, t * .12f, 2.03f, 3);
+            model(ships[0], 926, 650, -1.48f + .06f * std::sin(t * .52f), 1.45f, 10);
         } else {
             pact::Enemy seal;
             seal.x = flat::titleCenter.x;
@@ -486,14 +555,14 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
             seal.rot = .22f + t * (d.lowEffects ? .035f : .093f);
             flat::Crown crown{d, seal, 0, t, 1.89f, true};
             crown.backing();
-            instance(d, bosses[0], seal.x, seal.y + 5, seal.rot, 1.89f, 3);
-            crown.drawCrown();
+            model(bosses[0], seal.x, seal.y + 5, seal.rot, 1.89f, 3,false,false,19.f,.92f);
+            crownFace(crown);
             pact::Pilot scout;
             scout.x = seal.x;
             scout.y = 656 + (d.lowEffects ? 0 : 3.f * std::sin(t * 1.35f));
             constexpr float scale = 1.55f;
             flat::engine(d, scout, kit, t, scale);
-            instance(d, ships[int(kit)], scout.x, scout.y + 12.f, scout.angle, scale, 128.f);
+            model(ships[int(kit)], scout.x, scout.y + 12.f, scout.angle, scale, 128.f,false,false,22.f,1.15f);
             flat::airframe(d, scout, kit, scale);
         }
         return;
@@ -510,7 +579,7 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
     if (!xr)
         for (const auto &b : w->bullets)
             if (b.life > 0 && !b.hostile && !b.reflected)
-                flat::projectile(d, b, w->ceasefire);
+                shot(b,w->ceasefire);
     for (const auto &p : w->pickups) {
         if (xr) {
             d.disc(p.x, p.y, 6, brass, 14, 4);
@@ -545,7 +614,7 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
         } else if (boss) {
             flat::Crown{d, e, stage, t, 1, false}.backing();
         }
-        instance(d, boss ? bosses[stage] : enemies[int(e.type)], e.x, e.y, a, 1, 7, e.hit > .048f, xr);
+        model(boss ? bosses[stage] : enemies[int(e.type)], e.x, e.y, a, 1, 7, e.hit > .048f, xr,boss?20.f:23.f,1.05f);
         if (e.elite)
             d.ring(e.x, e.y, e.r + 4, 1.8f, amber, 17);
         if (xr) {
@@ -560,12 +629,12 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
             cue.tell = pact::Tell::Fan;
             cue.tellAngle = std::atan2(w->p.y - e.y, w->p.x - e.x);
             cue.tellTime = e.special;
-            flat::Crown{d, cue, stage, t, 1, false}.drawCrown();
+            flat::Crown face{d,cue,stage,t,1,false};crownFace(face);
             flat::tell(d, cue, t);
         } else {
-            if (boss)
-                flat::Crown{d, e, stage, t, 1, false}.drawCrown();
-            else
+            if (boss) {
+                flat::Crown face{d,e,stage,t,1,false};crownFace(face);
+            } else
                 flat::minionLight(d, e, a);
             if (!w->ceasefire)
                 flat::tell(d, e, t);
@@ -584,7 +653,7 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
     for (int i = 0; i < count; i++) {
         const auto &c = support[i];
         if (c.echo)
-            instance(d, ships[int(kit)], c.x, c.y, c.angle, .76f, 5);
+            model(ships[int(kit)], c.x, c.y, c.angle, .76f, 5);
         else {
             d.disc(c.x, c.y, 8, mint, 19, 6);
             d.disc(c.x, c.y, 4, ink, 20, 6);
@@ -593,12 +662,12 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
     if (xr) {
         table::contactShadow(d, p.x, p.y, 24);
         table::pilotDrive(d, p, t);
-        instance(d, ships[int(kit)], p.x, p.y, p.angle, 1, 10);
+        model(ships[int(kit)], p.x, p.y, p.angle, 1, 10);
         d.disc(p.x, p.y, pact::pilotRadius, ivory, 48);
     } else {
         flat::bursts(d, *w);
         flat::engine(d, p, kit, t);
-        instance(d, ships[int(kit)], p.x, p.y + 11.5f, p.angle, 1, 130);
+        model(ships[int(kit)], p.x, p.y + 11.5f, p.angle, 1, 130,false,false,22.f,1.20f);
         flat::airframe(d, p, kit);
         flat::pilotMarker(d, p, w->perfectFlash, t);
     }
@@ -608,43 +677,71 @@ static void arenaImpl(Draw &d, const pact::Simulation *w, pact::Airframe kit, fl
         if (xr)
             table::projectile(d, b);
         else if (b.hostile || b.reflected)
-            flat::projectile(d, b, w->ceasefire);
+            shot(b,w->ceasefire);
     }
 }
-// 1.4 visual parity: build the very same landscape, celestials, crown,
-// hulls, glows, projectile silhouettes and cues as the desktop/Metal edition.
-// Preserve the original 3D chassis, but embed the authored landscape into
-// its recessed court and map the flat camera's layer heights to a shallow
-// physical scale. Actual hull triangles keep height and binocular disparity;
-// this is not a captured 2D screen, and the simulation is untouched.
+// 1.4 spatial diorama: original scenic art remains the recessed floor's
+// distant backdrop while original authored 3D scenery, three-dimensional
+// crowns and moving solid hulls use their physical depth again.
 void arena(Draw &d, const pact::Simulation *w, pact::Airframe kit, float t, bool xr) {
-    if (!xr) {
-        arenaImpl(d, w, kit, t, false);
-        return;
-    }
-    const int stage = w ? std::clamp(w->stage,0,5) : 0;
-    table::chassis(d, stage, w, t);
-    const auto skyStart = d.vertices.size();
-    flat::environment(d, stage, !w, t);
-    for (size_t i=skyStart; i<d.vertices.size(); ++i) {
+    if (!xr) {arenaImpl(d,w,kit,t,false);return;}
+    const int stage=w?std::clamp(w->stage,0,5):0;
+    table::chassis(d,stage,w,t);
+    const auto skyStart=d.vertices.size();
+    flat::environment(d,stage,!w,t);
+    for(size_t i=skyStart;i<d.vertices.size();++i){
         auto &v=d.vertices[i];
-        // Respect the physical inset while retaining the full authored view:
-        // vertices beyond the original ortho viewport land on the bezel.
         v.x=32.f+1216.f*std::clamp(v.x/1280.f,0.f,1.f);
         v.y=32.f+736.f*std::clamp((v.y-v.z*.08f)/800.f,0.f,1.f);
-        v.z=v.z<=-3.5f ? -23.f : -22.8f;
+        v.z=table::landscapeZ+(v.z<=-3.5f?0.f:.2f);
     }
-    const auto figuresStart=d.vertices.size();
     d.spatialBackdropStart=uint32_t(skyStart);
-    d.spatialBackdropCount=uint32_t(figuresStart-skyStart);
-    arenaImpl(d,w,kit,t,false,true);
-    for (size_t i=figuresStart;i<d.vertices.size(); ++i) {
+    d.spatialBackdropCount=uint32_t(d.vertices.size()-skyStart);
+    const auto reliefStart=d.vertices.size();
+    spatialTerrain(d,stage,!w);
+    d.spatialReliefStart=uint32_t(reliefStart);
+    d.spatialReliefCount=uint32_t(d.vertices.size()-reliefStart);
+    // Actual shadows at the recessed court, rings, and raised structures.
+    if(!w) {
+        table::contactShadow(d,flat::titleCenter.x,flat::titleCenter.y,166);
+        table::astrolabe(d,flat::titleCenter.x,flat::titleCenter.y,0,t,true);
+    } else {
+        table::contactShadow(d,w->p.x,w->p.y,24);
+        const auto zone=w->zone();
+        if(zone.r>0)table::sanctuary(d,zone,t,std::hypot(w->p.x-zone.x,w->p.y-zone.y)<zone.r);
+        for(const auto &e:w->enemies) {
+            if(e.hp<=0||e.spawn>0)continue;
+            table::contactShadow(d,e.x,e.y,e.type==pact::Type::Boss?e.r*1.36f:e.r);
+            if(e.type==pact::Type::Boss)table::astrolabe(d,e.x,e.y,stage,t,false,std::max(64.f,e.r*1.1f));
+        }
+    }
+    const auto figures=d.vertices.size();
+    std::vector<SpatialSpan> solid;solid.reserve(64);
+    arenaImpl(d,w,kit,t,false,true,&solid);
+    size_t span=0;
+    for(size_t i=figures;i<d.vertices.size();++i){
+        while(span<solid.size()&&i>=solid[span].end)++span;
+        if(span<solid.size()&&i>=solid[span].begin&&i<solid[span].end)continue;
         auto &v=d.vertices[i];
-        if(v.z<=-4000.f) continue;
-        // Cancel flat camera shear introduced by Plane, then compress its
-        // large painter-order offsets; the intrinsic model relief survives.
+        if(v.z<=-4000.f)continue;
         v.y-=v.z*.08f;
-        v.z=std::max(-22.f,-18.f+(v.z+4.f)*.34f);
+        // The flat art's detailed luminous lines still live on calibrated
+        // layers, while the actual models above retain full solid height.
+        v.z=std::max(-23.f,-18.f+(v.z+4.f)*.34f);
+    }
+    // Reintroduce previous XR crown, drive and projectile solids on top of
+    // the original 1.4 gradients rather than substituting flat shapes.
+    if(!w){
+        pact::Enemy seal;seal.x=flat::titleCenter.x;seal.y=flat::titleCenter.y;seal.r=63;
+        seal.hp=seal.maxHp=1;seal.rot=.22f+t*(d.lowEffects?.035f:.093f);
+        table::bossCrown(d,seal,0,t,1.82f);
+    }else{
+        for(const auto &e:w->enemies)if(e.hp>0&&e.spawn<=0&&e.type==pact::Type::Boss)
+            table::bossCrown(d,e,stage,t);
+        table::pilotDrive(d,w->p,t);
+        for(const auto &b:w->bullets)if(b.life>0&&!b.ghost&&!(!b.hostile&&!b.reflected&&b.homing&&!b.hitIds.empty()))
+            table::projectile(d,b,false);
+        for(const auto &l:w->lasers)table::beamCore(d,l);
     }
 }
 } // namespace art

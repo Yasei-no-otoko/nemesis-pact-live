@@ -43,6 +43,8 @@ const PactVertex *pact_game_vertices(PactGame *game, uint32_t *count);
 // Query after pact_game_vertices. This contiguous spatial landscape range
 // may be rasterized separately by hosts that require explicit coplanar ordering.
 void pact_game_spatial_backdrop_span(PactGame *game,uint32_t *start,uint32_t *count);
+// Authored opaque 3D scenery/architecture span, separate from planar art.
+void pact_game_spatial_relief_span(PactGame *game,uint32_t *start,uint32_t *count);
 int pact_game_width(PactGame *game);
 int pact_game_height(PactGame *game);
 bool pact_game_wants_exit(const PactGame *game);

@@ -128,8 +128,8 @@ void board(Draw &d, int stage) {
     walls(d, waist, -37, crest, -32, rgb(47, 58, 62), gold);
     walls(d, crest, -32, crest, -17, rgb(65, 67, 64), rgb(135, 119, 93));
     walls(d, crest, -17, lip, -9, rgb(75, 91, 93), rgb(171, 179, 167));
-    walls(d, lip, -9, court, -27, gunmetal, mix(paint, dark, .54f));
-    cap(d, court, -27, mix(paint, rgb(12, 29, 39), .77f), mix(paint, rgb(15, 23, 32), .88f));
+    walls(d, lip, -9, court, -92, gunmetal, mix(paint, dark, .54f));
+    cap(d, court, -92, mix(paint, rgb(12, 29, 39), .77f), mix(paint, rgb(15, 23, 32), .88f));
     // The undertray rests on separate insulated feet. Floating it above the
     // environment leaves visible gaps and gives scale to the far-side rim.
     for (float x : {134.f, 1032.f}) {
@@ -143,6 +143,7 @@ void board(Draw &d, int stage) {
     for (int side : {-1, 1})
         for (int end : {-1, 1}) {
             const float x = side < 0 ? 31.f : 1177.f, y = end < 0 ? 141.f : 575.f;
+            block(d, x+6, y+6, 60, 70, 12, -92, -27, rgb(23,36,43), gunmetal);
             block(d, x, y, 72, 82, 15, -27, -13, rgb(34, 49, 56), mix(gunmetal, paint, .43f));
             block(d, x + 5, y + 6, 62, 52, 11, -13, -8, rgb(36, 50, 57),
                   mix(paint, rgb(135, 151, 147), .45f));
@@ -158,17 +159,17 @@ void board(Draw &d, int stage) {
     // stays visually quiet. Chevron indices mark both pilot approach lanes.
     const Color seam = mix(dark, paint, .21f), insideEdge = mix(dark, paint, .36f);
     for (float y : {117.f, 683.f}) {
-        d.line(138, y, 387, y, 1.7f, seam, -25.8f);
-        d.line(387, y, 425, y + (y < 400 ? 22 : -22), 1.7f, seam, -25.8f);
-        d.line(855, y + (y < 400 ? 22 : -22), 893, y, 1.7f, seam, -25.8f);
-        d.line(893, y, 1142, y, 1.7f, seam, -25.8f);
+        d.line(138, y, 387, y, 1.7f, seam, -84.8f);
+        d.line(387, y, 425, y + (y < 400 ? 22 : -22), 1.7f, seam, -84.8f);
+        d.line(855, y + (y < 400 ? 22 : -22), 893, y, 1.7f, seam, -84.8f);
+        d.line(893, y, 1142, y, 1.7f, seam, -84.8f);
     }
     for (int side : {-1, 1}) {
         float x = 640 + side * 446.f;
         for (int i = 0; i < 4; i++) {
             float y = 341 + i * 38.f;
-            d.line(x, y - 4, x - side * 9, y, 2, insideEdge, -25);
-            d.line(x - side * 9, y, x, y + 4, 2, insideEdge, -25);
+            d.line(x, y - 4, x - side * 9, y, 2, insideEdge, -84);
+            d.line(x - side * 9, y, x, y + 4, 2, insideEdge, -84);
         }
     }
     // Recessed fasteners, machined corner plates and ventilation on both long edges.
@@ -209,25 +210,25 @@ void board(Draw &d, int stage) {
     // well below incoming projectiles and the sanctuary's luminous perimeter.
     const int points[] = {6, 4, 3, 8, 5, 7};
     int n = points[stage];
-    d.ring(640, 400, 178, 3, trace, -25, 96);
-    d.ring(640, 400, 166, 1.6f, faint, -25, 96);
-    gauge(d, 640, 400, 192, 64, trace, -25);
+    d.ring(640, 400, 178, 3, trace, -82, 96);
+    d.ring(640, 400, 166, 1.6f, faint, -82, 96);
+    gauge(d, 640, 400, 192, 64, trace, -82);
     for (int i = 0; i < n; i++) {
         float a = tau * i / n - tau * .25f, b = a + tau * .5f / n, c = a + tau / n;
         d.line(640 + std::cos(a) * 124, 400 + std::sin(a) * 124, 640 + std::cos(b) * 68,
-               400 + std::sin(b) * 68, 2.3f, trace, -25);
+               400 + std::sin(b) * 68, 2.3f, trace, -82);
         d.line(640 + std::cos(b) * 68, 400 + std::sin(b) * 68, 640 + std::cos(c) * 124,
-               400 + std::sin(c) * 124, 2.3f, trace, -25);
-        arc(d, 640, 400, 150, a + .10f, tau / n - .2f, 3, trace, -25, 12);
+               400 + std::sin(c) * 124, 2.3f, trace, -82);
+        arc(d, 640, 400, 150, a + .10f, tau / n - .2f, 3, trace, -82, 12);
     }
-    d.ring(640, 400, 48, 2, trace, -25, n);
+    d.ring(640, 400, 48, 2, trace, -82, n);
     // The same scale marks serve as bearings from either side of the board.
     for (int i = -10; i <= 10; i++) {
         if (std::abs(i) < 4)
             continue;
         float x = 640 + i * 48.f;
         for (float y : {57.f, 743.f})
-            d.line(x, y, x, y + (y < 400 ? 1 : -1) * (i % 2 ? 6.f : 11.f), 2, faint, -24);
+            d.line(x, y, x, y + (y < 400 ? 1 : -1) * (i % 2 ? 6.f : 11.f), 2, faint, -81);
     }
 }
 struct SectorBoards {
@@ -278,10 +279,54 @@ void chassis(Draw &d, int stage, const pact::Simulation *w, float t) {
         }
     }
 }
+// A real suspended instrument, not a decal. The 1.4 gold astrolabe art
+// remains visible through it; concentric machined rings and supports occupy
+// separate heights above the landscape and produce binocular disparity.
+void astrolabe(Draw &d,float x,float y,int stage,float clock,bool title,float radius) {
+    const Color jewel=glow[stage];
+    const float r=title?251.f:radius;
+    const int steps=title?112:64;
+    auto ring=[&](float rr,float width,float z,float height,Color face,Color edge,float offset) {
+        for(int i=0;i<steps;++i){
+            // Small radial gaps make the four-dimensional silhouette easy to
+            // read while leaving the central flight lane unobstructed.
+            if(i%(steps/8)==0)continue;
+            const float a=tau*i/steps+offset,b=tau*(i+1)/steps+offset;
+            auto v=[&](float r0,float ang,float zz,Color c){return PactVertex{x+r0*std::cos(ang),y+r0*std::sin(ang),zz,c};};
+            float ro=rr+width*.5f,ri=rr-width*.5f;
+            auto a0=v(ri,a,z,edge),b0=v(ri,b,z,edge),a1=v(ro,a,z,edge),b1=v(ro,b,z,edge);
+            auto A=v(ri,a,z+height,face),B=v(ri,b,z+height,face),C=v(ro,a,z+height,mix(face,ivory,.28f)),D=v(ro,b,z+height,mix(face,ivory,.28f));
+            d.tri(A,B,D);d.tri(A,D,C);d.tri(a0,A,B);d.tri(a0,B,b0);d.tri(a1,b1,D);d.tri(a1,D,C);
+        }
+    };
+    // Title assembly is tall enough to reveal the gap between the brass bands;
+    // combat version is shallower and never masks projectiles or the pilot.
+    const float base=title?-27.f:-39.f;
+    ring(r, title?7.f:5.f,base, title?9.f:5.f,gold,rgb(72,55,38),0);
+    ring(r*.91f,title?5.f:3.f,base+14, title?8.f:5.f,mix(gold,ivory,.32f),rgb(89,69,48),clock*.018f);
+    ring(r*.70f,title?4.f:3.f,base+26, title?7.f:4.f,jewel,mix(dark,jewel,.3f),-clock*.03f);
+    for(int i=0;i<(title?12:6);++i){
+        float a=tau*i/(title?12:6),px=x+std::cos(a)*r,py=y+std::sin(a)*r;
+        float s=title?8.f:4.f;
+        block(d,px-s*.5f,py-s*.5f,s,s,s*.16f,base-13.f,base+6.f,gunmetal,gold);
+        if(title||i%2==0)spindle(d,px,py,base+8.f,s*.45f,title?9.f:4.f,6,a,jewel);
+    }
+}
+void beamCore(Draw &d,const pact::Laser &l) {
+    if(!l.active)return;
+    const float len=edgeDistance(l.x,l.y,l.angle),cs=std::cos(l.angle),sn=std::sin(l.angle);
+    const float half=std::max(1.f,l.width*.14f);
+    auto p=[&](float s,float b,float z,Color c){return PactVertex{l.x+cs*s-sn*b,l.y+sn*s+cs*b,z,c};};
+    // Narrow luminous triangular prism inside original full-width visual beam.
+    const Color rose=rgb(255,128,206),white=rgb(255,244,235);
+    auto a=p(0,-half,21,rose),b=p(0,half,21,rose),c=p(0,0,26,white);
+    auto A=p(len,-half,21,rose),B=p(len,half,21,rose),C=p(len,0,26,white);
+    d.tri(a,A,C);d.tri(a,C,c);d.tri(b,c,C);d.tri(b,C,B);d.tri(a,b,c);d.tri(A,C,B);
+}
 void contactShadow(Draw &d, float x, float y, float r) {
     // Layered soft silhouette and contact shadow, projected onto the inset deck.
     for (int layer = 0; layer < 3; layer++) {
-        float radius = r * (1.08f - layer * .13f), z = -22 + layer * .3f;
+        float radius = r * (1.08f - layer * .13f), z = landscapeZ + 1.f + layer * .3f;
         Color c = rgb(6, 12, 17, layer == 0 ? 48 : 58);
         for (int i = 0; i < 20; i++) {
             float a = tau * i / 20, b = tau * (i + 1) / 20;
@@ -431,7 +476,7 @@ void laser(Draw &d, const pact::Laser &l, float t) {
     d.line(l.x, l.y, x, y, l.width, rgb(253, 83, 174), 26);
     d.line(l.x, l.y, x, y, l.width * (.24f + .03f * std::sin(t * 45)), ivory, 27);
 }
-void projectile(Draw &d, const pact::Bullet &b) {
+void projectile(Draw &d, const pact::Bullet &b,bool trails) {
     if (!inside(b.x, b.y))
         return;
     float speed = std::max(1.f, std::hypot(b.vx, b.vy)), cs = b.vx / speed, sn = b.vy / speed;
@@ -442,7 +487,7 @@ void projectile(Draw &d, const pact::Bullet &b) {
         float r = b.r * 1.15f;
         // A low-contrast tail conveys the flight direction without inflating
         // the bright pellet's hit radius.
-        d.tri(pt(-r * 2.9f, 0, 18, rgb(218, 124, 76, 16)), pt(-1, -r * .62f, 19, rgb(234, 147, 83, 100)),
+        if(trails)d.tri(pt(-r * 2.9f, 0, 18, rgb(218, 124, 76, 16)), pt(-1, -r * .62f, 19, rgb(234, 147, 83, 100)),
               pt(-1, r * .62f, 19, rgb(234, 147, 83, 100)));
         // Four shaded facets form a luminous brass or copper pellet in stereo.
         Color rim = b.shape ? rgb(249, 187, 63) : rgb(255, 117, 82);
@@ -457,7 +502,7 @@ void projectile(Draw &d, const pact::Bullet &b) {
     } else {
         float r = b.reflected ? 4.6f : 2.8f, tail = b.reflected ? 26.f : 17.f;
         Color c = b.reflected ? rgb(116, 255, 196) : rgb(126, 214, 255);
-        d.tri(pt(-tail, 0, 22, rgb(59, 156, 200, 40)), pt(0, -r, 22, c), pt(0, r, 22, c));
+        if(trails)d.tri(pt(-tail, 0, 22, rgb(59, 156, 200, 40)), pt(0, -r, 22, c), pt(0, r, 22, c));
         d.tri(pt(0, -r, 22, c), pt(r + 3, 0, 23, ivory), pt(0, r, 22, c));
         if (b.reflected)
             d.line(b.x - cs * 13, b.y - sn * 13, b.x, b.y, 2.6f, ivory, 24);
