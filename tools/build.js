@@ -14,3 +14,12 @@ const shaders=require('../src/renderer3d.js');
 const names={GL_VERTEX:'mesh.vert',GL_FRAGMENT:'mesh.frag',GL_QUAD:'fullscreen.vert',GL_BLUR:'bloom.frag',GL_COMPOSITE:'composite.frag',WG_MESH:'mesh.wgsl',WG_BLUR:'bloom.compute.wgsl',WG_COMPOSITE:'composite.compute.wgsl',WG_PRESENT:'present.wgsl'};
 fs.mkdirSync(path.join(root,'shaders'),{recursive:true});
 for(const [key,file]of Object.entries(names))fs.writeFileSync(path.join(root,'shaders',file),shaders[key]);
+// Spatial native edition: publish only the self-contained WebXR client and
+// authored font notices, not native source or development artifacts.
+const spatial=path.join(root,'public','spatial');
+fs.mkdirSync(spatial,{recursive:true});
+for(const file of ['index.html','app.mjs','engine.mjs','geometry.mjs','renderer.mjs','wasi.mjs','pact.wasm'])
+    fs.copyFileSync(path.join(root,'native','webxr',file),path.join(spatial,file));
+for(const file of ['BIZUDPGothic-OFL.txt','Barlow-OFL.txt','InstrumentSerif-OFL.txt'])
+    fs.copyFileSync(path.join(root,'native','game','fonts',file),path.join(spatial,file));
+console.log('Built public/spatial/ (native game WASM + per-eye WebXR client)');

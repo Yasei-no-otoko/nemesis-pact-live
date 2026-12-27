@@ -377,6 +377,16 @@ struct Audio::Device {
 };
 Audio::Audio() = default;
 Audio::~Audio() = default;
+#if defined(__wasi__)
+void Audio::renderWeb(short *output, int frames, int rate) {
+    if (!device || rate < 8000 || rate > 192000) {
+        std::fill_n(output, frames * 2, 0);
+        return;
+    }
+    device->rate = rate;
+    device->render(output, frames);
+}
+#endif
 void Audio::setVolumes(float master, float music, float effects) {
     auto level = [](float value) { return std::isfinite(value) ? std::clamp(value, 0.f, 1.f) : 0.f; };
     masterLevel = level(master);

@@ -31,6 +31,9 @@ class Audio {
     static const char *trackName(int cue);
     static int trackBpm(int cue);
     void setVolumes(float master, float music, float effects);
+#if defined(__wasi__)
+    void renderWeb(short *output, int frames, int rate);
+#endif
 
   private:
     struct Device;

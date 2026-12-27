@@ -2,6 +2,8 @@
 
 Make a deal with each boss, then renegotiate once when the fight turns. The [offline edition](native/README.md) includes Windows and Android builds and an Xcode project for iPhone and iPad. It supports English and Japanese. [Controls and first flight](native/store/en/QUICKSTART.md) · [Validation](native/VALIDATION.md) · [Release checklist](native/store/README.md)
 
+[Native Apple Vision Pro and WebXR spatial edition](native/visionos/README.md) · WebXR route: **/spatial/** on builds from this branch.
+
 The following sections cover the earlier browser edition and its online features.
 
 > EN / 日本語: the title and Settings language selectors switch the entire authored UI. The first visit follows browser language; a manual choice is saved. New players start with Auto Shot and Aim Assist enabled; existing off settings are preserved. [Details and validation](docs/JAPANESE-UI.md).

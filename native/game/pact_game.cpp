@@ -1382,6 +1382,14 @@ struct PactGame {
 #include "flight_ui.inl"
 #include "sound_room.inl"
 extern "C" {
+#if defined(__wasi__)
+extern "C" const short *pact_web_audio(PactGame *game, int frames, int rate) {
+    static short buffer[4096 * 2]{};
+    if (game && frames > 0 && frames <= 4096)
+        game->audio.renderWeb(buffer, frames, rate);
+    return buffer;
+}
+#endif
 PactGame *pact_game_create() {
     auto *g = new PactGame;
     g->render();
